@@ -2,7 +2,7 @@ import assert from 'node:assert';
 import { describe, it } from 'node:test';
 
 import type { MapTileIndex } from '../mapsheet.ts';
-import { ChathamMapSheet, ChathamMapSheetData, getMapSheet, MapSheet, SheetRanges } from '../mapsheet.ts';
+import { ChathamMapSheet, ChathamMapSheetData, createLookupMapSheet, getMapSheet, MapSheet, SheetRanges } from '../mapsheet.ts';
 import { MapSheetData } from './mapsheet.data.ts';
 
 describe('MapSheets', () => {
@@ -158,9 +158,9 @@ describe('ChathamMapSheet', () => {
   });
 
   it('should throw for the offset of an invalid or out-of-range sheet', () => {
-    assert.throws(() => ChathamMapSheet.offset('CI99'), /Unknown Chatham Islands map sheet "CI99"/);
-    assert.throws(() => ChathamMapSheet.offset('CI00'), /Unknown Chatham Islands map sheet "CI00"/);
-    assert.throws(() => ChathamMapSheet.offset('AS21'), /Unknown Chatham Islands map sheet "AS21"/);
+    assert.throws(() => ChathamMapSheet.offset('CI99'), /Unknown map sheet "CI99" for CITM2000/);
+    assert.throws(() => ChathamMapSheet.offset('CI00'), /Unknown map sheet "CI00" for CITM2000/);
+    assert.throws(() => ChathamMapSheet.offset('AS21'), /Unknown map sheet "AS21" for CITM2000/);
   });
 
   it('should never synthesize a fake code that collides with one of the six real sheets', () => {
@@ -183,6 +183,64 @@ describe('ChathamMapSheet', () => {
     // coordinates reprojected into NZTM2000 - it must never be mistaken for a Chatham sheet code.
     const mainlandSheetCode = MapSheet.sheetCode(3_506_000, 5_104_000);
     assert.notEqual(mainlandSheetCode.slice(0, 2), 'CI');
+  });
+});
+
+describe('createLookupMapSheet', () => {
+  // A made-up grid (not a real place) laid out as:
+  //   +------+------+
+  //   | XX01 |      |
+  //   +------+------+
+  //   | XX02 | XX03 |
+  //   +------+------+
+  // Note XX01 is NOT the westernmost/northernmost corner for both axes on its own
+  const sheets = [
+    { code: 'XX01', row: 0, col: 0, origin: { x: 1_000_000, y: 2_000_000 } },
+    { code: 'XX02', row: 1, col: 0, origin: { x: 1_000_000, y: 1_964_000 } },
+    { code: 'XX03', row: 1, col: 1, origin: { x: 1_024_000, y: 1_964_000 } },
+  ];
+  const grid = createLookupMapSheet({ name: 'TestGrid', crs: 1234, sheets });
+
+  it('should use the name and crs it was given', () => {
+    assert.equal(grid.name, 'TestGrid');
+    assert.equal(grid.crs, 1234);
+  });
+
+  it('should derive the grid origin from the westernmost and northernmost sheets', () => {
+    assert.deepEqual(grid.origin, { x: 1_000_000, y: 2_000_000 });
+  });
+
+  it('should calculate offsets and round trip every sheet', () => {
+    for (const s of sheets) {
+      assert.deepEqual(grid.offset(s.code), s.origin);
+      assert.equal(grid.isKnown(s.code), true);
+      assert.equal(grid.sheetCode(s.origin.x, s.origin.y), s.code);
+    }
+  });
+
+  it('should find the sheet for a point in the middle of it', () => {
+    assert.equal(grid.sheetCode(1_030_000, 1_950_000), 'XX03');
+  });
+
+  it('should return a copy of the origin, not the stored object', () => {
+    const origin = grid.offset('XX01');
+    origin.x = 0;
+    assert.deepEqual(grid.offset('XX01'), { x: 1_000_000, y: 2_000_000 });
+  });
+
+  it('should not know the empty cell and synthesize an unknown code for it', () => {
+    // row 0, col 1 has no sheet
+    const code = grid.sheetCode(1_030_000, 1_990_000);
+    assert.equal(code.slice(0, 2), 'XX');
+    assert.equal(grid.isKnown(code), false);
+  });
+
+  it('should throw for unknown sheet codes, listing the known ones', () => {
+    assert.throws(() => grid.offset('XX99'), /Unknown map sheet "XX99" for TestGrid; known sheets: XX01, XX02, XX03/);
+  });
+
+  it('should throw when given no sheets', () => {
+    assert.throws(() => createLookupMapSheet({ name: 'Empty', crs: 1234, sheets: [] }), /must have at least one sheet/);
   });
 });
 

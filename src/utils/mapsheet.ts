@@ -364,16 +364,91 @@ export const SheetRanges = {
   CK: [[7, 9]],
 } as const;
 
-/** A single Chatham Islands Topo50 map sheet */
-export interface ChathamSheetDefinition {
+/** A single Topo50 map sheet in a lookup based grid, see {@link createLookupMapSheet} */
+export interface LookupSheetDefinition {
   /** Sheet code, eg "CI06" */
   code: string;
-  /** Row of the sheet in the Chatham Islands map sheet grid, 0 is the northernmost row */
+  /** Row of the sheet in its grid, 0 is the northernmost row */
   row: number;
-  /** Column of the sheet in the Chatham Islands map sheet grid, 0 is the westernmost column */
+  /** Column of the sheet in its grid, 0 is the westernmost column */
   col: number;
-  /** Top left point of the sheet, in EPSG:3793 */
+  /** Top left point of the sheet, in the grid's CRS */
   origin: Point;
+}
+
+/**
+ * Create a map sheet grid from a small, fixed list of sheets (eg the Chatham or offshore islands).
+ *
+ * Sheets are laid out on the same 24,000m x 36,000m 1:50k grid as the mainland {@link MapSheet},
+ * but sheet codes are looked up from `sheets` rather than calculated.
+ *
+ * @throws if `sheets` is empty
+ */
+export function createLookupMapSheet(opts: {
+  /** Human readable name of this map sheet grid, eg "CITM2000" */
+  name: string;
+  /** EPSG code of the CRS this map sheet grid is defined in */
+  crs: number;
+  /** Every sheet in this grid */
+  sheets: LookupSheetDefinition[];
+}): MapSheetLike {
+  const firstSheet = opts.sheets[0];
+  if (firstSheet == null) throw new Error(`Map sheet grid "${opts.name}" must have at least one sheet`);
+
+  const byCode = new Map(opts.sheets.map((s) => [s.code, s]));
+  const byRowCol = new Map(opts.sheets.map((s) => [`${s.row},${s.col}`, s]));
+
+  /** Top left point of the whole grid: westernmost x and northernmost y of all sheets */
+  const origin = {
+    x: Math.min(...opts.sheets.map((s) => s.origin.x)),
+    y: Math.max(...opts.sheets.map((s) => s.origin.y)),
+  };
+
+  /** Two letter prefix used to synthesize codes for points outside the known sheets, eg "CI" */
+  const prefix = firstSheet.code.slice(0, 2);
+
+  const mapSheet: MapSheetLike = {
+    name: opts.name,
+    crs: opts.crs,
+    width: MapSheet.width,
+    height: MapSheet.height,
+    origin,
+    gridSizeMax: MapSheetTileGridSize,
+    gridSizes: GridSizes,
+
+    getMapTileIndex(fileName) {
+      return computeMapTileIndex(fileName, mapSheet);
+    },
+
+    offset(sheetCode) {
+      const sheet = byCode.get(sheetCode.slice(0, 4));
+      if (sheet == null) {
+        throw new Error(
+          `Unknown map sheet "${sheetCode}" for ${opts.name}; known sheets: ${[...byCode.keys()].join(', ')}`,
+        );
+      }
+      // Copy so callers can't mutate the stored origin
+      return { ...sheet.origin };
+    },
+
+    sheetCode(x, y) {
+      const col = Math.floor((x - origin.x) / MapSheet.width);
+      const row = Math.floor((origin.y - y) / MapSheet.height);
+      const sheet = byRowCol.get(`${row},${col}`);
+      if (sheet != null) return sheet.code;
+      // Not one of the known sheets; synthesize a parseable code for logs. Real codes in these grids are
+      // always "<prefix>0X" (fewer than 10 sheets), so the tens digit is kept in 1-9 here to guarantee this
+      // can never be mistaken for a real sheet by isKnown()/offset() - two different invalid cells can still
+      // synthesize the same code, but that's just log-label ambiguity, not a silent mis-tiling risk.
+      return `${prefix}${(Math.abs(row) % 9) + 1}${Math.abs(col) % 10}`;
+    },
+
+    isKnown(sheet) {
+      return byCode.has(sheet.slice(0, 4));
+    },
+  };
+
+  return mapSheet;
 }
 
 /**
@@ -398,7 +473,7 @@ export interface ChathamSheetDefinition {
  * Reference:
  * https://data.linz.govt.nz/layer/50089-nz-chatham-island-linz-map-sheets-topo-150k/
  */
-export const ChathamMapSheetData: ChathamSheetDefinition[] = [
+export const ChathamMapSheetData: LookupSheetDefinition[] = [
   { code: 'CI01', row: 0, col: 0, origin: { x: 3_458_000, y: 5_176_000 } }, // Point Somes
   { code: 'CI02', row: 0, col: 1, origin: { x: 3_482_000, y: 5_176_000 } }, // Cape Young
   { code: 'CI03', row: 0, col: 2, origin: { x: 3_506_000, y: 5_176_000 } }, // Kaingaroa
@@ -407,73 +482,38 @@ export const ChathamMapSheetData: ChathamSheetDefinition[] = [
   { code: 'CI06', row: 2, col: 2, origin: { x: 3_506_000, y: 5_104_000 } }, // Pitt Island (Rangiauria)
 ];
 
-const ChathamSheetByCode = new Map(ChathamMapSheetData.map((s) => [s.code, s]));
-const ChathamSheetByRowCol = new Map(ChathamMapSheetData.map((s) => [`${s.row},${s.col}`, s]));
-
-export const ChathamMapSheet = {
-  /** Human readable name of this map sheet grid */
+/** Chatham Islands map sheet grid (EPSG:3793), see {@link ChathamMapSheetData} */
+export const ChathamMapSheet = createLookupMapSheet({
   name: 'CITM2000',
-  /** EPSG code of the CRS this map sheet grid is defined in (NZGD2000 / Chatham Islands TM 2000) */
   crs: EpsgCode.Citm2000,
-  /** Height of Topo 1:50k map sheets (meters), same as the mainland grid */
-  height: MapSheet.height,
-  /** Width of Topo 1:50k map sheets (meters), same as the mainland grid */
-  width: MapSheet.width,
-  /** Top left point of the Chatham Islands map sheet grid, in EPSG:3793 */
-  origin: { x: 3_458_000, y: 5_176_000 },
-  gridSizeMax: MapSheetTileGridSize,
-  gridSizes: GridSizes,
+  sheets: ChathamMapSheetData,
+});
 
-  /** Get the expected origin and map sheet information from a file name */
-  getMapTileIndex(fileName: string): MapTileIndex | null {
-    return computeMapTileIndex(fileName, ChathamMapSheet);
-  },
+/**
+ * The single Campbell Island / Motu Ihupuku Topo50 mapsheet (EPSG:3789, NZGD2000 / Campbell Island TM 2000),
+ * a standard 24,000m x 36,000m 1:50k sheet.
+ *
+ * Reference:
+ * https://data.linz.govt.nz/layer/50924-nz-campbell-is-motu-ihupuku-topo-50-map-sheets/
+ */
+export const CampbellMapSheetData: LookupSheetDefinition[] = [
+  { code: 'CM01', row: 0, col: 0, origin: { x: 3_497_000, y: 4_195_000 } },
+];
 
-  /**
-   * Get the expected origin for a Chatham Islands sheet code
-   *
-   * @example
-   * ```typescript
-   * ChathamMapSheet.offset("CI06") // { x: 3506000, y: 5104000 }
-   * ```
-   * @throws if the sheet code is not one of the six known Chatham Islands sheets, see {@link ChathamMapSheet.isKnown}
-   */
-  offset(sheetCode: string): Point {
-    const sheet = ChathamSheetByCode.get(sheetCode.slice(0, 4));
-    if (sheet == null) {
-      throw new Error(`Unknown Chatham Islands map sheet "${sheetCode}"; not one of the six known sheets`);
-    }
-    return { ...sheet.origin };
-  },
-
-  /**
-   * Calculate the Chatham Islands sheet code from an EPSG:3793 X & Y point
-   *
-   * @warning this does **not** ensure the sheet code is inside the expected range see {@link ChathamMapSheet.isKnown}
-   */
-  sheetCode(x: number, y: number): string {
-    const col = Math.floor((x - ChathamMapSheet.origin.x) / ChathamMapSheet.width);
-    const row = Math.floor((ChathamMapSheet.origin.y - y) / ChathamMapSheet.height);
-    const sheet = ChathamSheetByRowCol.get(`${row},${col}`);
-    if (sheet != null) return sheet.code;
-    // Not one of the six known sheets; synthesize a parseable code for logs. The six real codes
-    // are always "CI0X" (X 1-6), so the tens digit is kept in 1-9 here to guarantee this can
-    // never be mistaken for a real sheet by isKnown()/offset() - two different invalid cells can
-    // still synthesize the same code, but that's just log-label ambiguity, not a silent mis-tiling risk.
-    return `CI${(Math.abs(row) % 9) + 1}${Math.abs(col) % 10}`;
-  },
-
-  /** Is this one of the six known Chatham Islands map sheets */
-  isKnown(sheet: string): boolean {
-    return ChathamSheetByCode.has(sheet.slice(0, 4));
-  },
-};
+/** Campbell Island map sheet grid (EPSG:3789), see {@link CampbellMapSheetData} */
+export const CampbellMapSheet = createLookupMapSheet({
+  name: 'CampbellTM2000',
+  // EPSG:3789 is not (yet) in @basemaps/geo's EpsgCode
+  crs: 3789,
+  sheets: CampbellMapSheetData,
+});
 
 /** Registry of the map sheet grids supported by `tileindex-validate`, keyed by their EPSG code */
 export const MapSheetRegistry: Record<number, MapSheetLike> = {
   [MapSheet.crs]: MapSheet,
   [ChathamMapSheet.crs]: ChathamMapSheet,
 };
+
 
 /**
  * Get the map sheet grid to use for a given target EPSG code
