@@ -2,7 +2,18 @@ import assert from 'node:assert';
 import { describe, it } from 'node:test';
 
 import type { MapTileIndex } from '../mapsheet.ts';
-import { ChathamMapSheet, ChathamMapSheetData, createLookupMapSheet, getMapSheet, MapSheet, SheetRanges } from '../mapsheet.ts';
+import {
+  AucklandIslandsMapSheet,
+  AucklandIslandsMapSheetData,
+  CampbellMapSheet,
+  CampbellMapSheetData,
+  ChathamMapSheet,
+  ChathamMapSheetData,
+  createLookupMapSheet,
+  getMapSheet,
+  MapSheet,
+  SheetRanges,
+} from '../mapsheet.ts';
 import { MapSheetData } from './mapsheet.data.ts';
 
 describe('MapSheets', () => {
@@ -242,6 +253,44 @@ describe('createLookupMapSheet', () => {
   it('should throw when given no sheets', () => {
     assert.throws(() => createLookupMapSheet({ name: 'Empty', crs: 1234, sheets: [] }), /must have at least one sheet/);
   });
+});
+
+describe('offshore island grids', () => {
+  // Expected extents of each grid's first sheet at 1:50k, sourced from its LDS map sheet layer
+  const grids = [
+    {
+      grid: CampbellMapSheet,
+      data: CampbellMapSheetData,
+      epsg: 3789,
+      // nz-campbell-is-motu-ihupuku-topo-50-map-sheets.shp
+      first: { code: 'CM01', bbox: [3_497_000, 4_159_000, 3_521_000, 4_195_000] },
+    },
+    {
+      grid: AucklandIslandsMapSheet,
+      data: AucklandIslandsMapSheetData,
+      epsg: 3788,
+      // nz-auckland-is-topo-50-map-sheets.shp
+      first: { code: 'AK01', bbox: [3_485_000, 4_382_000, 3_509_000, 4_418_000] },
+    },
+  ];
+
+  for (const { grid, data, epsg, first } of grids) {
+    describe(grid.name, () => {
+      it('should be registered for its EPSG code', () => {
+        assert.equal(getMapSheet(epsg), grid);
+      });
+
+      it('should match the LDS extent for its first sheet', () => {
+        assert.deepEqual(grid.getMapTileIndex(`${first.code}.tiff`)?.bbox, first.bbox);
+      });
+
+      it('should round trip every sheet', () => {
+        for (const ms of data) {
+          assert.equal(grid.sheetCode(ms.origin.x, ms.origin.y), ms.code);
+        }
+      });
+    });
+  }
 });
 
 describe('getMapSheet', () => {

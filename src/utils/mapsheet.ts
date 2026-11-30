@@ -452,6 +452,22 @@ export function createLookupMapSheet(opts: {
 }
 
 /**
+ * EPSG codes of the offshore island projections, not (yet) in @basemaps/geo's EpsgCode
+ *
+ * @see https://www.linz.govt.nz/guidance/geodetic-system/coordinate-systems-used-new-zealand/projections/new-zealand-offshore-island-projections
+ */
+export const OffshoreEpsg = {
+  /** Auckland Islands TM 2000, also used for the Snares Islands / Tini Heke */
+  AucklandIslands: 3788,
+  /** Campbell Island TM 2000 */
+  CampbellIsland: 3789,
+  /** Antipodes Islands TM 2000, also used for the Bounty Islands */
+  AntipodesIslands: 3790,
+  /** Raoul Island TM 2000, used for the Kermadec Islands */
+  RaoulIsland: 3791,
+} as const;
+
+/**
  * The six Chatham Islands Topo50 mapsheets (EPSG:3793, NZGD2000 / Chatham Islands TM 2000),
  * laid out on the same 24,000m x 36,000m 1:50k grid as the mainland {@link MapSheet},
  * with a different origin and layout of sheet codes. The following sheet codes are used:
@@ -490,6 +506,39 @@ export const ChathamMapSheet = createLookupMapSheet({
 });
 
 /**
+ * The four Auckland Islands Topo50 mapsheets (EPSG:3788, NZGD2000 / Auckland Islands TM 2000),
+ * laid out on the same 24,000m x 36,000m 1:50k grid as the mainland {@link MapSheet},
+ * with a different origin and layout of sheet codes. The following sheet codes are used:
+ *
+ * +------+------+
+ * | AK01 | AK02 |
+ * |      |      |
+ * +------+------+
+ * | AK03 | AK04 |
+ * |      |      |
+ * +------+------+
+ *
+ * EPSG:3788 is shared with the Snares Islands / Tini Heke, so both go into a single grid
+ * (row/col will need recalculating once the Snares sheets are added)
+ *
+ * Reference:
+ * https://data.linz.govt.nz/layer/50950-nz-auckland-island-topo-50-map-sheets/
+ */
+export const AucklandIslandsMapSheetData: LookupSheetDefinition[] = [
+  { code: 'AK01', row: 0, col: 0, origin: { x: 3_485_000, y: 4_418_000 } }, // Disappointment Island
+  { code: 'AK02', row: 0, col: 1, origin: { x: 3_509_000, y: 4_418_000 } }, // Port Ross
+  { code: 'AK03', row: 1, col: 0, origin: { x: 3_485_000, y: 4_382_000 } }, // Carnley Harbour
+  { code: 'AK04', row: 1, col: 1, origin: { x: 3_509_000, y: 4_382_000 } }, // Cape Bennett
+];
+
+/** Auckland Islands map sheet grid (EPSG:3788), see {@link AucklandIslandsMapSheetData} */
+export const AucklandIslandsMapSheet = createLookupMapSheet({
+  name: 'AucklandIslandsTM2000',
+  crs: OffshoreEpsg.AucklandIslands,
+  sheets: AucklandIslandsMapSheetData,
+});
+
+/**
  * The single Campbell Island / Motu Ihupuku Topo50 mapsheet (EPSG:3789, NZGD2000 / Campbell Island TM 2000),
  * a standard 24,000m x 36,000m 1:50k sheet.
  *
@@ -503,17 +552,17 @@ export const CampbellMapSheetData: LookupSheetDefinition[] = [
 /** Campbell Island map sheet grid (EPSG:3789), see {@link CampbellMapSheetData} */
 export const CampbellMapSheet = createLookupMapSheet({
   name: 'CampbellTM2000',
-  // EPSG:3789 is not (yet) in @basemaps/geo's EpsgCode
-  crs: 3789,
+  crs: OffshoreEpsg.CampbellIsland,
   sheets: CampbellMapSheetData,
 });
 
 /** Registry of the map sheet grids supported by `tileindex-validate`, keyed by their EPSG code */
 export const MapSheetRegistry: Record<number, MapSheetLike> = {
   [MapSheet.crs]: MapSheet,
+  [AucklandIslandsMapSheet.crs]: AucklandIslandsMapSheet,
   [ChathamMapSheet.crs]: ChathamMapSheet,
+  [CampbellMapSheet.crs]: CampbellMapSheet,
 };
-
 
 /**
  * Get the map sheet grid to use for a given target EPSG code
