@@ -248,6 +248,28 @@ describe('offshore island projections', () => {
     const location = await extractLocations([TiffCM01].map(toSource), 5000);
     assert.deepEqual(location[0]?.tileNames, ['CM01_5000_0101']);
   });
+
+  it('should tile Kermadec imagery across the overlapping KI01/KI02 seam without gaps', async () => {
+    // A TIFF crossing KI01's right edge (x 3,513,000) into KI02. KI02 starts inside KI01 (x 3,509,000) so
+    // their 1:5k tile columns don't line up: KI01_5000_0105 and KI02_5000_0102 overlap by 1,600m
+    const tiff = new FakeCogTiff('s3://path/seam.tiff', {
+      origin: [3_510_000, 6_769_000],
+      size: { width: 6_000, height: 3_000 },
+      epsg: 3791,
+    });
+
+    const location = await extractLocations([tiff].map(toSource), 5000);
+    assert.deepEqual(location[0]?.tileNames, [
+      'KI01_5000_0104',
+      'KI01_5000_0105',
+      'KI01_5000_0204',
+      'KI01_5000_0205',
+      'KI02_5000_0102',
+      'KI02_5000_0103',
+      'KI02_5000_0202',
+      'KI02_5000_0203',
+    ]);
+  });
 });
 
 describe('validate', () => {
