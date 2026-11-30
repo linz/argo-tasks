@@ -3,6 +3,8 @@ import { describe, it } from 'node:test';
 
 import type { MapTileIndex } from '../mapsheet.ts';
 import {
+  AntipodesBountyMapSheetData,
+  AntipodesIslandsMapSheet,
   AucklandIslandsMapSheet,
   AucklandIslandsMapSheetData,
   CampbellMapSheet,
@@ -11,8 +13,11 @@ import {
   ChathamMapSheetData,
   createLookupMapSheet,
   getMapSheet,
+  KermadecMapSheetData,
   MapSheet,
+  RaoulIslandMapSheet,
   SheetRanges,
+  SnaresMapSheetData,
 } from '../mapsheet.ts';
 import { MapSheetData } from './mapsheet.data.ts';
 
@@ -285,6 +290,27 @@ describe('offshore island grids', () => {
       // nz-auckland-is-topo-50-map-sheets.shp
       first: { code: 'AK01', bbox: [3_485_000, 4_382_000, 3_509_000, 4_418_000] },
     },
+    {
+      grid: AucklandIslandsMapSheet,
+      data: SnaresMapSheetData,
+      epsg: 3788,
+      // nz-snares-island-tini-heke-topo-25-map-sheets.shp
+      first: { code: 'SI01', bbox: [3_536_000, 4_668_000, 3_548_000, 4_686_000] },
+    },
+    {
+      grid: AntipodesIslandsMapSheet,
+      data: AntipodesBountyMapSheetData,
+      epsg: 3790,
+      // nz-antipodes-and-bounty-is-topo-25-map-sheets.shp
+      first: { code: 'AI01', bbox: [3_478_000, 4_485_000, 3_490_000, 4_503_000] },
+    },
+    {
+      grid: RaoulIslandMapSheet,
+      data: KermadecMapSheetData,
+      epsg: 3791,
+      // nz-kermadec-is-topo-25-map-sheets.shp
+      first: { code: 'KI01', bbox: [3_501_000, 6_753_000, 3_513_000, 6_771_000] },
+    },
   ];
 
   for (const { grid, data, epsg, first } of grids) {
@@ -299,8 +325,15 @@ describe('offshore island grids', () => {
 
       it('should round trip every sheet', () => {
         for (const ms of data) {
-          assert.equal(grid.sheetCode(ms.origin.x, ms.origin.y), ms.code);
+          const size = grid.sheetSize(ms.code);
+          const centreX = ms.origin.x + size.width / 2;
+          const centreY = ms.origin.y - size.height / 2;
+          assert.equal(grid.sheetCode(centreX, centreY), ms.code);
         }
+      });
+      it('should prefer KI01 where it overlaps KI02', () => {
+        assert.equal(RaoulIslandMapSheet.sheetCode(3_510_000, 6_760_000), 'KI01'); // in the 4km shared strip
+        assert.equal(RaoulIslandMapSheet.sheetCode(3_515_000, 6_760_000), 'KI02'); // past KI01's right edge
       });
     });
   }

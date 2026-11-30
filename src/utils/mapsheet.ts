@@ -555,8 +555,7 @@ export const ChathamMapSheet = createLookupMapSheet({
  * |      |      |
  * +------+------+
  *
- * EPSG:3788 is shared with the Snares Islands / Tini Heke, so both go into a single grid
- * (row/col will need recalculating once the Snares sheets are added)
+ * EPSG:3788 is shared with the Snares Islands / Tini Heke ({@link SnaresMapSheetData}), so both go into a single grid
  *
  * Reference:
  * https://data.linz.govt.nz/layer/50950-nz-auckland-island-topo-50-map-sheets/
@@ -568,11 +567,22 @@ export const AucklandIslandsMapSheetData: LookupSheetDefinition[] = [
   { code: 'AK04', origin: { x: 3_509_000, y: 4_382_000 } }, // Cape Bennett
 ];
 
-/** Auckland Islands map sheet grid (EPSG:3788), see {@link AucklandIslandsMapSheetData} */
+/**
+ * The single Snares Islands / Tini Heke Topo25 mapsheet (EPSG:3788, NZGD2000 / Auckland Islands TM 2000),
+ * a 1:25k sheet (12,000m x 18,000m), sharing the Auckland Islands' projection and grid
+ *
+ * Reference:
+ * https://data.linz.govt.nz/layer/50887-nz-snares-island-tini-heke-topo-25-map-sheets/
+ */
+export const SnaresMapSheetData: LookupSheetDefinition[] = [
+  { code: 'SI01', origin: { x: 3_536_000, y: 4_686_000 }, scale: 25_000 }, // Snares Islands
+];
+
+/** Auckland Islands and Snares Islands / Tini Heke map sheet grid (EPSG:3788), see {@link AucklandIslandsMapSheetData} and {@link SnaresMapSheetData} */
 export const AucklandIslandsMapSheet = createLookupMapSheet({
   name: 'AucklandIslandsTM2000',
   crs: OffshoreEpsg.AucklandIslands,
-  sheets: AucklandIslandsMapSheetData,
+  sheets: [...AucklandIslandsMapSheetData, ...SnaresMapSheetData],
 });
 
 /**
@@ -591,12 +601,57 @@ export const CampbellMapSheet = createLookupMapSheet({
   sheets: CampbellMapSheetData,
 });
 
+/**
+ * The Antipodes Island and Bounty Islands Topo25 mapsheets (EPSG:3790, NZGD2000 / Antipodes Islands TM 2000),
+ * 1:25k sheets (12,000m x 18,000m), far apart and not aligned to a common grid
+ *
+ * Reference: NZ Antipodes and Bounty Is Topo 25 Map Sheets, https://data.linz.govt.nz/
+ */
+export const AntipodesBountyMapSheetData: LookupSheetDefinition[] = [
+  { code: 'AI01', origin: { x: 3_478_000, y: 4_503_000 }, scale: 25_000 }, // Antipodes Island
+  { code: 'BI01', origin: { x: 3_497_000, y: 4_717_000 }, scale: 25_000 }, // Bounty Islands
+];
+
+/** Antipodes and Bounty Islands map sheet grid (EPSG:3790), see {@link AntipodesBountyMapSheetData} */
+export const AntipodesIslandsMapSheet = createLookupMapSheet({
+  name: 'AntipodesIslandsTM2000',
+  crs: OffshoreEpsg.AntipodesIslands,
+  sheets: AntipodesBountyMapSheetData,
+});
+
+/**
+ * The five Kermadec Islands Topo25 mapsheets (EPSG:3791, NZGD2000 / Raoul Island TM 2000),
+ * 1:25k sheets (12,000m x 18,000m), scattered rather than on a regular grid.
+ *
+ * KI02 (Meyer Islands) overlaps KI01 (Raoul Island) by 4,000m, so KI01 is listed first to take
+ * priority in the overlap. LDS names it "KI02ptKI01" but tile names only use the first 4 characters.
+ *
+ * Reference:
+ * https://data.linz.govt.nz/layer/50899-nz-kermadec-is-topo-25-map-sheets/
+ */
+export const KermadecMapSheetData: LookupSheetDefinition[] = [
+  { code: 'KI01', origin: { x: 3_501_000, y: 6_771_000 }, scale: 25_000 }, // Raoul Island
+  { code: 'KI02', origin: { x: 3_509_000, y: 6_771_000 }, scale: 25_000 }, // Meyer Islands
+  { code: 'KI03', origin: { x: 3_454_000, y: 6_664_000 }, scale: 25_000 }, // Macauley Island
+  { code: 'KI04', origin: { x: 3_442_000, y: 6_628_000 }, scale: 25_000 }, // Curtis Island
+  { code: 'KI05', origin: { x: 3_411_000, y: 6_542_000 }, scale: 25_000 }, // Esperance Rock
+];
+
+/** Kermadec Islands map sheet grid (EPSG:3791), see {@link KermadecMapSheetData} */
+export const RaoulIslandMapSheet = createLookupMapSheet({
+  name: 'RaoulIslandTM2000',
+  crs: OffshoreEpsg.RaoulIsland,
+  sheets: KermadecMapSheetData,
+});
+
 /** Registry of the map sheet grids supported by `tileindex-validate`, keyed by their EPSG code */
 export const MapSheetRegistry: Record<number, MapSheetLike> = {
   [MapSheet.crs]: MapSheet,
-  [AucklandIslandsMapSheet.crs]: AucklandIslandsMapSheet,
   [ChathamMapSheet.crs]: ChathamMapSheet,
+  [AucklandIslandsMapSheet.crs]: AucklandIslandsMapSheet,
   [CampbellMapSheet.crs]: CampbellMapSheet,
+  [AntipodesIslandsMapSheet.crs]: AntipodesIslandsMapSheet,
+  [RaoulIslandMapSheet.crs]: RaoulIslandMapSheet,
 };
 
 /**
