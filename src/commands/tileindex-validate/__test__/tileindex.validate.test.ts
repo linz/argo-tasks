@@ -95,7 +95,7 @@ describe('getTileName', () => {
     }
   });
 
-    describe('lookup grids with scattered and 1:25k sheets', () => {
+  describe('lookup grids with scattered and 1:25k sheets', () => {
     // A made-up grid: a normal 1:50k sheet, plus a 1:25k sheet (12,000m x 18,000m) that is
     // NOT aligned to the 1:50k sheet's grid (51,000m / 100,000m away), like Snares vs Auckland Islands
     const grid = createLookupMapSheet({
