@@ -18,7 +18,7 @@ import { findBoundingBox, findResolution, isTiff } from '../../utils/geotiff.ts'
 import type { LasHeader } from '../../utils/las.ts';
 import { isPointCloud, readLasHeader } from '../../utils/las.ts';
 import type { GridSize, MapSheetLike } from '../../utils/mapsheet.ts';
-import { getMapSheet, GridSizes, MapSheet, MapSheetRegistry } from '../../utils/mapsheet.ts';
+import { getMapSheet, GridSizes, loadProjection, MapSheet, MapSheetRegistry } from '../../utils/mapsheet.ts';
 import type { CommandArguments } from '../../utils/type.util.ts';
 import { config, forceOutput, registerCli, UrlFolderList, verbose } from '../common.ts';
 import { CommandListArgs } from '../list/list.ts';
@@ -953,6 +953,9 @@ export async function extractLocations(
         // unless the caller explicitly asks to reproject into a different one.
         const resolvedTargetEpsg = targetEpsg ?? sourceEpsg;
         const mapSheet = getMapSheet(resolvedTargetEpsg);
+        // Offshore island projections (eg EPSG:3789) are bundled with @basemaps/geo but not registered until loaded
+        await loadProjection(resolvedTargetEpsg);
+        await loadProjection(sourceEpsg);
         const targetProjection = Projection.get(resolvedTargetEpsg);
         const sourceProjection = Projection.get(sourceEpsg);
 
@@ -1026,7 +1029,9 @@ export function getTileName(x: number, y: number, gridSize: GridSize, mapSheet: 
 
   if (gridSize === mapSheet.gridSizeMax) {
     if (sheetSize.width !== mapSheet.width) {
-      throw new Error(`scale doesn't match`);
+      throw new Error(
+        `Grid size ${gridSize} is a full 1:50k sheet but ${sheetCode} is ${sheetSize.width}m x ${sheetSize.height}m; use 5000, 1000 or 500`,
+      );
     }
     return sheetCode;
   }

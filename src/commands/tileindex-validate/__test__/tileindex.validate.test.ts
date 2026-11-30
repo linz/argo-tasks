@@ -14,7 +14,13 @@ import { ConcurrentQueue } from '../../../utils/concurrent.queue.ts';
 import type { FileListEntryClass } from '../../../utils/filelist.ts';
 import { isTiff } from '../../../utils/geotiff.ts';
 import type { GridSize } from '../../../utils/mapsheet.ts';
-import { AucklandIslandsMapSheet, ChathamMapSheet, createLookupMapSheet, MapSheet } from '../../../utils/mapsheet.ts';
+import {
+  AucklandIslandsMapSheet,
+  CampbellMapSheet,
+  ChathamMapSheet,
+  createLookupMapSheet,
+  MapSheet,
+} from '../../../utils/mapsheet.ts';
 import { createTiff, Url } from '../../common.ts';
 import {
   commandTileIndexValidate,
@@ -225,6 +231,22 @@ describe('tiffLocation', () => {
 
     const location = await extractLocations([TiffCI06].map(toSource), 5000);
     assert.deepEqual(location[0]?.tileNames, ['CI06_5000_0507']);
+  });
+});
+
+describe('offshore island projections', () => {
+  it('should tile Campbell Island (EPSG:3789) imagery, loading its projection from @basemaps/geo', async () => {
+    const tileIndex = CampbellMapSheet.getMapTileIndex('CM01_5000_0101');
+    if (tileIndex == null) throw new Error('Failed to compute test fixture tile index');
+
+    const TiffCM01 = new FakeCogTiff('s3://path/CM01_5000_0101.tiff', {
+      origin: [tileIndex.origin.x, tileIndex.origin.y],
+      size: { width: tileIndex.width, height: tileIndex.height },
+      epsg: 3789,
+    });
+
+    const location = await extractLocations([TiffCM01].map(toSource), 5000);
+    assert.deepEqual(location[0]?.tileNames, ['CM01_5000_0101']);
   });
 });
 

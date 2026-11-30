@@ -1,4 +1,4 @@
-import { EpsgCode } from '@basemaps/geo';
+import { EpsgCode, ProjectionLoader } from '@basemaps/geo';
 
 /** Parse topographic map sheet names in the format `${mapSheet}_${gridSize}_${y}${x}` */
 const MapSheetRegex = /(?<sheetCode>[A-Z]{2}\d{2})(_(?<gridSize>\d+)_(?<tileId>\d+))?/;
@@ -667,4 +667,16 @@ export function getMapSheet(epsg: number): MapSheetLike {
     );
   }
   return mapSheet;
+}
+
+/**
+ * Register a map sheet grid's projection with @basemaps/geo if it isn't already, eg the offshore island
+ * projections (EPSG:3788-3791) which are bundled with it but not registered by default.
+ *
+ * Only grids in {@link MapSheetRegistry} are loaded, so unknown codes still fail in `Projection.get()`
+ * rather than being fetched from the internet.
+ */
+export async function loadProjection(epsg: number): Promise<void> {
+  if (MapSheetRegistry[epsg] == null) return;
+  await ProjectionLoader.load(epsg);
 }

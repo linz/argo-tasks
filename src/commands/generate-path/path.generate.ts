@@ -7,6 +7,7 @@ import type { StacCollection, StacItem } from 'stac-ts';
 import { CliInfo } from '../../cli.info.ts';
 import { logger } from '../../log.ts';
 import { protocolAwareString } from '../../utils/filelist.ts';
+import { loadProjection } from '../../utils/mapsheet.ts';
 import type { StacCollectionLinz } from '../../utils/metadata.ts';
 import { GeospatialDataCategories, isCoastalAncillary } from '../../utils/metadata.ts';
 import { config, createTiff, registerCli, UrlFolder, verbose } from '../common.ts';
@@ -51,6 +52,9 @@ export const commandGeneratePath = command({
     if (collection == null) throw new Error(`Failed to get collection.json from ${protocolAwareString(args.source)}.`);
 
     const tiff = await loadFirstTiff(args.source, collection);
+    // Offshore island projections (eg EPSG:3789) are bundled with @basemaps/geo but not registered until loaded
+    const tiffEpsg = tiff.images[0]?.epsg;
+    if (tiffEpsg != null) await loadProjection(tiffEpsg);
 
     const metadata: PathMetadata = {
       targetBucketName: formatBucketName(args.targetBucketName),

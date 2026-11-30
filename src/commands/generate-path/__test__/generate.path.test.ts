@@ -3,6 +3,7 @@ import assert from 'node:assert';
 import { beforeEach, describe, it } from 'node:test';
 
 import { RgbaNztm2000Tiff } from '../../../__test__/tiff.util.ts';
+import { loadProjection } from '../../../utils/mapsheet.ts';
 import type { CommandArguments } from '../../../utils/type.util.ts';
 import { UrlFolder } from '../../common.ts';
 import { SampleCollection } from '../../generate-path/__test__/sample.ts';
@@ -243,6 +244,11 @@ describe('epsg', () => {
     assert.throws(() => {
       extractEpsg(TiffNoEPSG);
     }, Error);
+  });
+  it('Should return an offshore island EPSG code once its projection is loaded', async () => {
+    await loadProjection(3789);
+    const TiffCampbell = new FakeCogTiff('s3://path/fake.tiff', { epsg: 3789 });
+    assert.equal(extractEpsg(TiffCampbell), 3789);
   });
   const TiffInvalidEPSG = new FakeCogTiff('s3://path/fake.tiff', { epsg: 2319 });
   it('Should fail - invalid EPSG code', () => {
