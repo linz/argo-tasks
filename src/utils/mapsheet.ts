@@ -83,6 +83,8 @@ export interface MapSheetLike {
   isKnown(sheet: string): boolean;
   /** Get the expected origin and map sheet information from a file name */
   getMapTileIndex(fileName: string): MapTileIndex | null;
+  /** Size of a specific map sheet (meters): 24,000 x 36,000 at 1:50k, 12,000 x 18,000 at 1:25k */
+  sheetSize(sheetCode: string): Size;
 }
 
 const charA = 'A'.charCodeAt(0);
@@ -281,6 +283,11 @@ export const MapSheet = {
     return computeTileSize(MapSheet, gridSize, x, y);
   },
 
+  /** Size of a map sheet (meters), every mainland sheet is 1:50k */
+  sheetSize(_sheetCode: string): Size {
+    return { width: MapSheet.width, height: MapSheet.height };
+  },
+
   /**
    * Is this mapsheet part of the known mapsheet ranges
    *
@@ -368,12 +375,10 @@ export const SheetRanges = {
 export interface LookupSheetDefinition {
   /** Sheet code, eg "CI06" */
   code: string;
-  /** Row of the sheet in its grid, 0 is the northernmost row */
-  row: number;
-  /** Column of the sheet in its grid, 0 is the westernmost column */
-  col: number;
   /** Top left point of the sheet, in the grid's CRS */
   origin: Point;
+  /** Map scale of the sheet, defaults to 50_000. 1:25k sheets (eg Snares) are 12,000m x 18,000m instead of 24,000m x 36,000m */
+  scale?: 50_000 | 25_000;
 }
 
 /**
@@ -396,7 +401,6 @@ export function createLookupMapSheet(opts: {
   if (firstSheet == null) throw new Error(`Map sheet grid "${opts.name}" must have at least one sheet`);
 
   const byCode = new Map(opts.sheets.map((s) => [s.code, s]));
-  const byRowCol = new Map(opts.sheets.map((s) => [`${s.row},${s.col}`, s]));
 
   /** Top left point of the whole grid: westernmost x and northernmost y of all sheets */
   const origin = {
@@ -406,6 +410,15 @@ export function createLookupMapSheet(opts: {
 
   /** Two letter prefix used to synthesize codes for points outside the known sheets, eg "CI" */
   const prefix = firstSheet.code.slice(0, 2);
+
+  /** Size of a sheet from its scale: 24,000 x 36,000 at 1:50k, 12,000 x 18,000 at 1:25k */
+  function sizeOf(sheet: LookupSheetDefinition): Size {
+    const scale = sheet.scale ?? MapSheetTileGridSize;
+    return {
+      width: (MapSheet.width * scale) / MapSheetTileGridSize,
+      height: (MapSheet.height * scale) / MapSheetTileGridSize,
+    };
+  }
 
   const mapSheet: MapSheetLike = {
     name: opts.name,
@@ -432,19 +445,42 @@ export function createLookupMapSheet(opts: {
     },
 
     sheetCode(x, y) {
+      // First sheet whose bounds contain the point wins (so overlapping sheets, eg KI01/KI02, use the earlier one).
+      // Left/top edges are inclusive and right/bottom exclusive, same as the mainland grid's Math.floor
+      for (const sheet of opts.sheets) {
+        const size = sizeOf(sheet);
+        if (
+          x >= sheet.origin.x &&
+          x < sheet.origin.x + size.width &&
+          y <= sheet.origin.y &&
+          y > sheet.origin.y - size.height
+        ) {
+          return sheet.code;
+        }
+      }
+      // Not inside any known sheet; synthesize a parseable code for logs from its row/col on a 1:50k grid
+      // from the grid origin. Real codes in these grids are always "<prefix>0X" (fewer than 10 sheets), so the
+      // tens digit is kept in 1-9 here to guarantee this can never be mistaken for a real sheet by
+      // isKnown()/offset() - two different invalid cells can still synthesize the same code, but that's just
+      // log-label ambiguity, not a silent mis-tiling risk.
       const col = Math.floor((x - origin.x) / MapSheet.width);
       const row = Math.floor((origin.y - y) / MapSheet.height);
-      const sheet = byRowCol.get(`${row},${col}`);
-      if (sheet != null) return sheet.code;
-      // Not one of the known sheets; synthesize a parseable code for logs. Real codes in these grids are
-      // always "<prefix>0X" (fewer than 10 sheets), so the tens digit is kept in 1-9 here to guarantee this
-      // can never be mistaken for a real sheet by isKnown()/offset() - two different invalid cells can still
-      // synthesize the same code, but that's just log-label ambiguity, not a silent mis-tiling risk.
       return `${prefix}${(Math.abs(row) % 9) + 1}${Math.abs(col) % 10}`;
     },
 
     isKnown(sheet) {
       return byCode.has(sheet.slice(0, 4));
+    },
+
+    /** Size of the given sheet (meters), from its scale: 24,000 x 36,000 at 1:50k, 12,000 x 18,000 at 1:25k */
+    sheetSize(sheetCode) {
+      const sheet = byCode.get(sheetCode.slice(0, 4));
+      if (sheet == null) {
+        throw new Error(
+          `Unknown map sheet "${sheetCode}" for ${opts.name}; known sheets: ${[...byCode.keys()].join(', ')}`,
+        );
+      }
+      return sizeOf(sheet);
     },
   };
 
@@ -490,12 +526,12 @@ export const OffshoreEpsg = {
  * https://data.linz.govt.nz/layer/50089-nz-chatham-island-linz-map-sheets-topo-150k/
  */
 export const ChathamMapSheetData: LookupSheetDefinition[] = [
-  { code: 'CI01', row: 0, col: 0, origin: { x: 3_458_000, y: 5_176_000 } }, // Point Somes
-  { code: 'CI02', row: 0, col: 1, origin: { x: 3_482_000, y: 5_176_000 } }, // Cape Young
-  { code: 'CI03', row: 0, col: 2, origin: { x: 3_506_000, y: 5_176_000 } }, // Kaingaroa
-  { code: 'CI04', row: 1, col: 1, origin: { x: 3_482_000, y: 5_140_000 } }, // Waitangi
-  { code: 'CI05', row: 1, col: 2, origin: { x: 3_506_000, y: 5_140_000 } }, // Owenga
-  { code: 'CI06', row: 2, col: 2, origin: { x: 3_506_000, y: 5_104_000 } }, // Pitt Island (Rangiauria)
+  { code: 'CI01', origin: { x: 3_458_000, y: 5_176_000 } }, // Point Somes
+  { code: 'CI02', origin: { x: 3_482_000, y: 5_176_000 } }, // Cape Young
+  { code: 'CI03', origin: { x: 3_506_000, y: 5_176_000 } }, // Kaingaroa
+  { code: 'CI04', origin: { x: 3_482_000, y: 5_140_000 } }, // Waitangi
+  { code: 'CI05', origin: { x: 3_506_000, y: 5_140_000 } }, // Owenga
+  { code: 'CI06', origin: { x: 3_506_000, y: 5_104_000 } }, // Pitt Island (Rangiauria)
 ];
 
 /** Chatham Islands map sheet grid (EPSG:3793), see {@link ChathamMapSheetData} */
@@ -525,10 +561,10 @@ export const ChathamMapSheet = createLookupMapSheet({
  * https://data.linz.govt.nz/layer/50950-nz-auckland-island-topo-50-map-sheets/
  */
 export const AucklandIslandsMapSheetData: LookupSheetDefinition[] = [
-  { code: 'AK01', row: 0, col: 0, origin: { x: 3_485_000, y: 4_418_000 } }, // Disappointment Island
-  { code: 'AK02', row: 0, col: 1, origin: { x: 3_509_000, y: 4_418_000 } }, // Port Ross
-  { code: 'AK03', row: 1, col: 0, origin: { x: 3_485_000, y: 4_382_000 } }, // Carnley Harbour
-  { code: 'AK04', row: 1, col: 1, origin: { x: 3_509_000, y: 4_382_000 } }, // Cape Bennett
+  { code: 'AK01', origin: { x: 3_485_000, y: 4_418_000 } }, // Disappointment Island
+  { code: 'AK02', origin: { x: 3_509_000, y: 4_418_000 } }, // Port Ross
+  { code: 'AK03', origin: { x: 3_485_000, y: 4_382_000 } }, // Carnley Harbour
+  { code: 'AK04', origin: { x: 3_509_000, y: 4_382_000 } }, // Cape Bennett
 ];
 
 /** Auckland Islands map sheet grid (EPSG:3788), see {@link AucklandIslandsMapSheetData} */
@@ -545,9 +581,7 @@ export const AucklandIslandsMapSheet = createLookupMapSheet({
  * Reference:
  * https://data.linz.govt.nz/layer/50924-nz-campbell-is-motu-ihupuku-topo-50-map-sheets/
  */
-export const CampbellMapSheetData: LookupSheetDefinition[] = [
-  { code: 'CM01', row: 0, col: 0, origin: { x: 3_497_000, y: 4_195_000 } },
-];
+export const CampbellMapSheetData: LookupSheetDefinition[] = [{ code: 'CM01', origin: { x: 3_497_000, y: 4_195_000 } }];
 
 /** Campbell Island map sheet grid (EPSG:3789), see {@link CampbellMapSheetData} */
 export const CampbellMapSheet = createLookupMapSheet({

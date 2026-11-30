@@ -175,16 +175,20 @@ describe('ChathamMapSheet', () => {
   });
 
   it('should never synthesize a fake code that collides with one of the six real sheets', () => {
-    // Real codes are always "CI0X" (X 1-6); a cell far outside the archipelago's row/col range
-    // must not synthesize one of those, or it would be silently treated as a real, known sheet.
-    const knownRowCols = new Set(ChathamMapSheetData.map((s) => `${s.row},${s.col}`));
+    // Real codes are always "CI0X" (X 1-6); a point outside every real sheet must not synthesize one of
+    // those, or it would be silently treated as a real, known sheet. So any "known" code returned must
+    // actually contain the point it was calculated from.
     for (let row = -20; row <= 20; row++) {
       for (let col = -20; col <= 20; col++) {
-        if (knownRowCols.has(`${row},${col}`)) continue;
         const x = ChathamMapSheet.origin.x + col * ChathamMapSheet.width;
         const y = ChathamMapSheet.origin.y - row * ChathamMapSheet.height;
         const code = ChathamMapSheet.sheetCode(x, y);
-        assert.equal(ChathamMapSheet.isKnown(code), false, `${code} from row=${row},col=${col} must not be "known"`);
+        if (!ChathamMapSheet.isKnown(code)) continue;
+
+        const o = ChathamMapSheet.offset(code);
+        const s = ChathamMapSheet.sheetSize(code);
+        const inside = x >= o.x && x < o.x + s.width && y <= o.y && y > o.y - s.height;
+        assert.ok(inside, `${code} from row=${row},col=${col} is "known" but doesn't contain the point`);
       }
     }
   });

@@ -175,4 +175,20 @@ describe('createManifest', () => {
       },
     ]);
   });
+
+  it('should keep each source relative path with multiple sources and flatten=false', async () => {
+    await Promise.all([
+      fsa.write(fsa.toUrl('memory://source-a/Dunback/TILES/CD17.tfw'), Buffer.from('a')),
+      fsa.write(fsa.toUrl('memory://source-b/other/BJ37.tiff'), Buffer.from('b')),
+    ]);
+    const outputFiles = await createManifest(
+      await UrlFolderList.from('memory://source-a/;memory://source-b/'),
+      await UrlFolder.from('memory://target/'),
+      { flatten: false },
+    );
+    assert.deepEqual(outputFiles.flat(), [
+      { source: 'memory://source-a/Dunback/TILES/CD17.tfw', target: 'memory://target/Dunback/TILES/CD17.tfw' },
+      { source: 'memory://source-b/other/BJ37.tiff', target: 'memory://target/other/BJ37.tiff' },
+    ]);
+  });
 });
