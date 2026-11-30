@@ -14,7 +14,7 @@ import { ConcurrentQueue } from '../../../utils/concurrent.queue.ts';
 import type { FileListEntryClass } from '../../../utils/filelist.ts';
 import { isTiff } from '../../../utils/geotiff.ts';
 import type { GridSize } from '../../../utils/mapsheet.ts';
-import { ChathamMapSheet, MapSheet } from '../../../utils/mapsheet.ts';
+import { AucklandIslandsMapSheet, ChathamMapSheet, createLookupMapSheet, MapSheet } from '../../../utils/mapsheet.ts';
 import { createTiff, Url } from '../../common.ts';
 import {
   commandTileIndexValidate,
@@ -93,6 +93,47 @@ describe('getTileName', () => {
         assert.equal(getTileName(midPointX, midPointY, scale), sheetName);
       }
     }
+  });
+
+    describe('lookup grids with scattered and 1:25k sheets', () => {
+    // A made-up grid: a normal 1:50k sheet, plus a 1:25k sheet (12,000m x 18,000m) that is
+    // NOT aligned to the 1:50k sheet's grid (51,000m / 100,000m away), like Snares vs Auckland Islands
+    const grid = createLookupMapSheet({
+      name: 'TestGrid',
+      crs: 1234,
+      sheets: [
+        { code: 'YY01', origin: { x: 1_000_000, y: 2_000_000 } },
+        { code: 'YY02', origin: { x: 1_051_000, y: 1_900_000 }, scale: 25_000 },
+      ],
+    });
+
+    it('should name tiles from the 1:25k sheet corner, not the grid origin', () => {
+      assert.equal(getTileName(1_051_000, 1_900_000, 5000, grid), 'YY02_5000_0101'); // top left tile
+      assert.equal(getTileName(1_054_600, 1_891_000, 5000, grid), 'YY02_5000_0302'); // middle of row 3, col 2
+      assert.equal(getTileName(1_060_600, 1_883_800, 5000, grid), 'YY02_5000_0505'); // middle of the bottom right tile
+    });
+
+    it('should allow 1:1k and 1:500 on a 1:25k sheet', () => {
+      assert.equal(getTileName(1_051_000, 1_900_000, 1000, grid), 'YY02_1000_0101');
+      assert.equal(getTileName(1_051_000, 1_900_000, 500, grid), 'YY02_500_001001');
+    });
+
+    it('should reject grid sizes that do not divide a 1:25k sheet', () => {
+      assert.throws(() => getTileName(1_051_000, 1_900_000, 10000, grid), /does not divide/);
+      assert.throws(() => getTileName(1_051_000, 1_900_000, 2000, grid), /does not divide/);
+      assert.throws(() => getTileName(1_051_000, 1_900_000, 50000, grid));
+    });
+
+    it('should still allow every grid size on a 1:50k sheet in the same grid', () => {
+      assert.equal(getTileName(1_000_000, 2_000_000, 50000, grid), 'YY01');
+      assert.equal(getTileName(1_000_000, 2_000_000, 10000, grid), 'YY01_10000_0101');
+      assert.equal(getTileName(1_000_000, 2_000_000, 2000, grid), 'YY01_2000_0101');
+    });
+  });
+
+  it('should name Auckland Islands tiles the same as before', () => {
+    assert.equal(getTileName(3_485_000, 4_418_000, 50000, AucklandIslandsMapSheet), 'AK01');
+    assert.equal(getTileName(3_485_000, 4_418_000, 10000, AucklandIslandsMapSheet), 'AK01_10000_0101');
   });
 });
 describe('tiffLocation', () => {

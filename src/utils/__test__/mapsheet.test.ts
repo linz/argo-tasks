@@ -257,6 +257,15 @@ describe('createLookupMapSheet', () => {
   it('should throw when given no sheets', () => {
     assert.throws(() => createLookupMapSheet({ name: 'Empty', crs: 1234, sheets: [] }), /must have at least one sheet/);
   });
+
+  it('should give 1:25k sheets their real size for whole-sheet file names', () => {
+    const scattered = createLookupMapSheet({
+      name: 'Scattered',
+      crs: 1234,
+      sheets: [{ code: 'YY02', origin: { x: 1_051_000, y: 2_268_000 }, scale: 25_000 }],
+    });
+    assert.deepEqual(scattered.getMapTileIndex('YY02.tiff')?.bbox, [1_051_000, 2_250_000, 1_063_000, 2_268_000]);
+  });
 });
 
 describe('offshore island grids', () => {

@@ -127,8 +127,9 @@ function computeMapTileIndex(fileName: string, mapSheet: MapSheetLike): MapTileI
     out.y = mapSheetOffset.y;
     out.x = mapSheetOffset.x;
     out.origin = mapSheetOffset;
-    out.width = mapSheet.width;
-    out.height = mapSheet.height;
+    const size = mapSheet.sheetSize(sheetCode);
+    out.width = size.width;
+    out.height = size.height;
     // As in NZTM negative Y goes north, the minY is actually the bottom right point
     out.bbox = [out.origin.x, out.origin.y - out.height, out.origin.x + out.width, out.origin.y];
     return out;

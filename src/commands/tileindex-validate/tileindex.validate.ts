@@ -1022,18 +1022,27 @@ export function getTileName(x: number, y: number, gridSize: GridSize, mapSheet: 
   }
 
   // Shorter tile names for 1:50k
-  if (gridSize === mapSheet.gridSizeMax) return sheetCode;
+  const sheetSize = mapSheet.sheetSize(sheetCode);
+
+  if (gridSize === mapSheet.gridSizeMax) {
+    if (sheetSize.width !== mapSheet.width) {
+      throw new Error(`scale doesn't match`);
+    }
+    return sheetCode;
+  }
 
   const tilesPerMapSheet = Math.floor(mapSheet.gridSizeMax / gridSize);
   const tileWidth = Math.floor(mapSheet.width / tilesPerMapSheet);
   const tileHeight = Math.floor(mapSheet.height / tilesPerMapSheet);
 
+  if (sheetSize.width % tileWidth !== 0 || sheetSize.height % tileHeight !== 0) {
+    throw new Error(
+      `Grid size ${gridSize} does not divide map sheet ${sheetCode} (${sheetSize.width}m x ${sheetSize.height}m) evenly; use 5000, 1000 or 500`,
+    );
+  }
   const nbDigits = gridSize === 500 ? 3 : 2;
 
-  const offsetX = Math.floor((x - mapSheet.origin.x) / mapSheet.width);
-  const offsetY = Math.floor((mapSheet.origin.y - y) / mapSheet.height);
-  const maxY = mapSheet.origin.y - offsetY * mapSheet.height;
-  const minX = mapSheet.origin.x + offsetX * mapSheet.width;
+  const { x: minX, y: maxY } = mapSheet.offset(sheetCode);
   const tileX = Math.round(Math.floor((x - minX) / tileWidth + 1));
   const tileY = Math.round(Math.floor((maxY - y) / tileHeight + 1));
   const tileId = `${`${tileY}`.padStart(nbDigits, '0')}${`${tileX}`.padStart(nbDigits, '0')}`;
