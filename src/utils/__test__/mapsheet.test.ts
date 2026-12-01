@@ -339,6 +339,38 @@ describe('offshore island grids', () => {
   }
 });
 
+describe('KI01/KI02 overlap', () => {
+  // KI01 is x 3,501,000-3,513,000 and KI02 is x 3,509,000-3,521,000, both y 6,753,000-6,771,000
+  const y0 = 6_760_000;
+  const y1 = 6_762_000;
+
+  it('should prefer KI01 for a single point where it overlaps KI02', () => {
+    assert.equal(RaoulIslandMapSheet.sheetCode(3_510_000, 6_760_000), 'KI01'); // in the 4km shared strip
+    assert.equal(RaoulIslandMapSheet.sheetCode(3_515_000, 6_760_000), 'KI02'); // past KI01's right edge
+  });
+
+  describe('sheetsIntersecting', () => {
+    const cases: { name: string; x: [number, number]; expected: string[] }[] = [
+      { name: 'both sheets for a bbox in the overlap', x: [3_511_500, 3_512_500], expected: ['KI01', 'KI02'] },
+      { name: 'only KI02 for a bbox past KI01s right edge', x: [3_513_500, 3_514_500], expected: ['KI02'] },
+      { name: 'only KI01 for a bbox before KI02s left edge', x: [3_502_000, 3_503_000], expected: ['KI01'] },
+      { name: 'no sheets for a bbox outside every sheet', x: [3_600_000, 3_601_000], expected: [] },
+      { name: 'no sheets for a bbox only touching KI02s right edge', x: [3_521_000, 3_522_000], expected: [] },
+    ];
+
+    for (const c of cases) {
+      it(`should return ${c.name}`, () => {
+        const bbox: [number, number, number, number] = [c.x[0], y0, c.x[1], y1];
+        assert.deepEqual(RaoulIslandMapSheet.sheetsIntersecting?.(bbox), c.expected);
+      });
+    }
+  });
+
+  it('should not exist on the mainland grid, so getCovering keeps its flood fill there', () => {
+    assert.equal('sheetsIntersecting' in MapSheet, false);
+  });
+});
+
 describe('getMapSheet', () => {
   it('should resolve the mainland and Chatham Islands grids by EPSG code', () => {
     assert.equal(getMapSheet(2193), MapSheet);

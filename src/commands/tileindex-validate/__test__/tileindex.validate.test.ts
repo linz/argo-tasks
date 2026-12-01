@@ -234,7 +234,7 @@ describe('tiffLocation', () => {
   });
 });
 
-describe('offshore island projections', () => {
+describe('offshore islands', () => {
   it('should tile Campbell Island (EPSG:3789) imagery, loading its projection from @basemaps/geo', async () => {
     const tileIndex = CampbellMapSheet.getMapTileIndex('CM01_5000_0101');
     if (tileIndex == null) throw new Error('Failed to compute test fixture tile index');
@@ -249,26 +249,67 @@ describe('offshore island projections', () => {
     assert.deepEqual(location[0]?.tileNames, ['CM01_5000_0101']);
   });
 
-  it('should tile Kermadec imagery across the overlapping KI01/KI02 seam without gaps', async () => {
-    // A TIFF crossing KI01's right edge (x 3,513,000) into KI02. KI02 starts inside KI01 (x 3,509,000) so
-    // their 1:5k tile columns don't line up: KI01_5000_0105 and KI02_5000_0102 overlap by 1,600m
-    const tiff = new FakeCogTiff('s3://path/seam.tiff', {
-      origin: [3_510_000, 6_769_000],
-      size: { width: 6_000, height: 3_000 },
-      epsg: 3791,
+  describe('Kermadec KI01/KI02 overlap', () => {
+    // KI01 is x 3,501,000-3,513,000, KI02 is x 3,509,000-3,521,000, both 1:25k with tops at y 6,771,000
+    const kermadecTiff = (x: number, y = 6_769_000): TiffSource =>
+      toSource(
+        new FakeCogTiff('s3://path/ki.tiff', { origin: [x, y], size: { width: 1_000, height: 1_000 }, epsg: 3791 }),
+      );
+
+    it('should send seam data to both KI01 and KI02 tiles where the sheets overlap', async () => {
+      // A TIFF crossing KI01's right edge (x 3,513,000) into KI02. KI02 starts inside KI01 (x 3,509,000) so
+      // their 1:5k tile columns don't line up: KI01_5000_0105 and KI02_5000_0102 overlap by 1,600m.
+      // KI02_5000_0101 and 0201 start inside KI01; they used to be renamed as KI01 tiles and lose this data
+      const tiff = new FakeCogTiff('s3://path/seam.tiff', {
+        origin: [3_510_000, 6_769_000],
+        size: { width: 6_000, height: 3_000 },
+        epsg: 3791,
+      });
+
+      const location = await extractLocations([tiff].map(toSource), 5000);
+      assert.deepEqual(location[0]?.tileNames, [
+        'KI01_5000_0104',
+        'KI01_5000_0105',
+        'KI01_5000_0204',
+        'KI01_5000_0205',
+        'KI02_5000_0101',
+        'KI02_5000_0102',
+        'KI02_5000_0103',
+        'KI02_5000_0201',
+        'KI02_5000_0202',
+        'KI02_5000_0203',
+      ]);
     });
 
-    const location = await extractLocations([tiff].map(toSource), 5000);
-    assert.deepEqual(location[0]?.tileNames, [
-      'KI01_5000_0104',
-      'KI01_5000_0105',
-      'KI01_5000_0204',
-      'KI01_5000_0205',
-      'KI02_5000_0102',
-      'KI02_5000_0103',
-      'KI02_5000_0202',
-      'KI02_5000_0203',
-    ]);
+    const cases: { name: string; x: number; expected: string[] }[] = [
+      {
+        name: 'only KI02 tiles for a TIFF past KI01s right edge',
+        x: 3_513_500,
+        expected: ['KI02_5000_0102', 'KI02_5000_0103'],
+      },
+      {
+        name: 'both sheets tiles for a TIFF in the overlap',
+        x: 3_511_500,
+        expected: ['KI01_5000_0105', 'KI02_5000_0102'],
+      },
+    ];
+    for (const c of cases) {
+      it(`should give ${c.name}`, async () => {
+        const location = await extractLocations([kermadecTiff(c.x)], 5000);
+        assert.deepEqual(location[0]?.tileNames, c.expected);
+      });
+    }
+
+    it('should fail for a TIFF outside every Kermadec sheet', async () => {
+      await assert.rejects(
+        extractLocations([kermadecTiff(3_600_000)], 5000),
+        /outside the RaoulIslandTM2000 map sheets/,
+      );
+    });
+
+    it('should fail for 1:50k tiles on a 1:25k sheet', async () => {
+      await assert.rejects(extractLocations([kermadecTiff(3_502_000)], 50000), /is a full 1:50k sheet/);
+    });
   });
 });
 

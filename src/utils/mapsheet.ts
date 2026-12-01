@@ -85,6 +85,13 @@ export interface MapSheetLike {
   getMapTileIndex(fileName: string): MapTileIndex | null;
   /** Size of a specific map sheet (meters): 24,000 x 36,000 at 1:50k, 12,000 x 18,000 at 1:25k */
   sheetSize(sheetCode: string): Size;
+  /** Size of a specific map sheet (meters): 24,000 x 36,000 at 1:50k, 12,000 x 18,000 at 1:25k */
+  sheetSize(sheetCode: string): Size;
+  /**
+   * Codes of the sheets whose bounds intersect `bbox` [minX, minY, maxX, maxY], for grids that are a list of
+   * (possibly overlapping) sheets rather than a regular grid, see {@link createLookupMapSheet}
+   */
+  sheetsIntersecting?(bbox: [number, number, number, number]): string[];
 }
 
 const charA = 'A'.charCodeAt(0);
@@ -482,6 +489,26 @@ export function createLookupMapSheet(opts: {
         );
       }
       return sizeOf(sheet);
+    },
+
+    /**
+     * Codes of every sheet whose bounds overlap `bbox` [minX, minY, maxX, maxY].
+     * Unlike sheetCode this returns all matches, so data in an overlap (eg KI01/KI02) goes to both sheets.
+     * Edges are exclusive, so a bbox that only touches a sheet's edge doesn't count.
+     */
+    sheetsIntersecting(bbox) {
+      const sheets: string[] = [];
+      for (const sheet of opts.sheets) {
+        const size = sizeOf(sheet);
+        const left = sheet.origin.x;
+        const right = sheet.origin.x + size.width;
+        const top = sheet.origin.y;
+        const bottom = sheet.origin.y - size.height;
+        if (bbox[0] < right && bbox[2] > left && bbox[1] < top && bbox[3] > bottom) {
+          sheets.push(sheet.code);
+        }
+      }
+      return sheets;
     },
   };
 
