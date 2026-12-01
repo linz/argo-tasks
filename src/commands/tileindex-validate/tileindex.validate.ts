@@ -1025,6 +1025,10 @@ export function getSize(extent: BBox): Size {
 export function getTileName(x: number, y: number, gridSize: GridSize, mapSheet: MapSheetLike = MapSheet): string {
   const sheetCode = mapSheet.sheetCode(x, y);
   if (!mapSheet.isKnown(sheetCode)) {
+    // Lookup grids (eg Chatham, offshore islands) only know the size and origin of their listed sheets
+    if (mapSheet.sheetsIntersecting != null) {
+      throw new Error(`Coordinates (${x}, ${y}) are outside the ${mapSheet.name} map sheets`);
+    }
     logger.info(
       { sheetCode, x, y, gridSize },
       `Map sheet (${sheetCode}) at coordinates (${x}, ${y}) is outside the known range.`,
@@ -1089,6 +1093,42 @@ export async function validateTiffDataType(tiff: Tiff, allowedDataTypes: Set<str
 }
 
 /**
+ * Is any part of `bbox` (wider and taller than `minMeters`) outside every one of `sheets`?
+ *
+ * Splits `bbox` into cells along every sheet edge that crosses it, then checks each cell's centre,
+ * so it works when sheets overlap (eg KI01/KI02) or sit side by side (eg CI01/CI02).
+ */
+export function isPartlyOutside(bbox: BBox, sheets: BBox[], minMeters = 0.15): boolean {
+  const edges = (lo: number, hi: number, values: number[]): number[] =>
+    [...new Set([lo, hi, ...values.filter((v) => v > lo && v < hi)])].sort((a, b) => a - b);
+  const xs = edges(
+    bbox[0],
+    bbox[2],
+    sheets.flatMap((s) => [s[0], s[2]]),
+  );
+  const ys = edges(
+    bbox[1],
+    bbox[3],
+    sheets.flatMap((s) => [s[1], s[3]]),
+  );
+
+  for (let i = 0; i < xs.length - 1; i++) {
+    const x0 = xs[i]!;
+    const x1 = xs[i + 1]!;
+    if (x1 - x0 < minMeters) continue;
+    for (let j = 0; j < ys.length - 1; j++) {
+      const y0 = ys[j]!;
+      const y1 = ys[j + 1]!;
+      if (y1 - y0 < minMeters) continue;
+      const cx = (x0 + x1) / 2;
+      const cy = (y0 + y1) / 2;
+      if (!sheets.some((s) => cx > s[0] && cx < s[2] && cy > s[1] && cy < s[3])) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Covering for lookup grids (eg the offshore islands), whose sheets can overlap and aren't on a regular grid.
  *
  * For every sheet the bbox touches, lists that sheet's own tiles named with that sheet's code, so data in an
@@ -1113,6 +1153,18 @@ function getLookupCovering(
   const sheetCodes = mapSheet.sheetsIntersecting?.(bbox) ?? [];
   if (sheetCodes.length === 0) {
     throw new Error(`box ${bbox.join(', ')} is outside the ${mapSheet.name} map sheets`);
+  }
+  const sheetBoxes = sheetCodes.map((code): BBox => {
+    const { x, y } = mapSheet.offset(code);
+    const { width, height } = mapSheet.sheetSize(code);
+    return [x, y - height, x + width, y];
+  });
+  if (isPartlyOutside(bbox, sheetBoxes, minIntersectionMeters)) {
+    // Only the parts inside a known sheet are tiled, the rest of the data is dropped
+    logger.warn(
+      { bbox, sheetCodes, mapSheet: mapSheet.name },
+      `Box ${bbox.join(', ')} is partly outside the ${mapSheet.name} map sheets; data outside them will not be tiled`,
+    );
   }
   for (const sheetCode of sheetCodes) {
     const origin = mapSheet.offset(sheetCode);

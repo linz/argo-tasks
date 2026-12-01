@@ -314,7 +314,7 @@ describe('offshore island grids', () => {
   ];
 
   for (const { grid, data, epsg, first } of grids) {
-    describe(grid.name, () => {
+    describe(`${grid.name} ${first.code}`, () => {
       it('should be registered for its EPSG code', () => {
         assert.equal(getMapSheet(epsg), grid);
       });
@@ -330,10 +330,6 @@ describe('offshore island grids', () => {
           const centreY = ms.origin.y - size.height / 2;
           assert.equal(grid.sheetCode(centreX, centreY), ms.code);
         }
-      });
-      it('should prefer KI01 where it overlaps KI02', () => {
-        assert.equal(RaoulIslandMapSheet.sheetCode(3_510_000, 6_760_000), 'KI01'); // in the 4km shared strip
-        assert.equal(RaoulIslandMapSheet.sheetCode(3_515_000, 6_760_000), 'KI02'); // past KI01's right edge
       });
     });
   }

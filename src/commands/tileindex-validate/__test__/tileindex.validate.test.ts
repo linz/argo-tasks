@@ -31,6 +31,7 @@ import {
   getTileName,
   GridSizeFromString,
   groupByTileName,
+  isPartlyOutside,
   PointCloudSource,
   reprojectIfNeeded,
   SourceEpsgFromString,
@@ -130,6 +131,10 @@ describe('getTileName', () => {
       assert.throws(() => getTileName(1_051_000, 1_900_000, 50000, grid));
     });
 
+    it('should throw for a point outside every sheet', () => {
+      assert.throws(() => getTileName(1_200_000, 2_000_000, 5000, grid), /outside the TestGrid map sheets/);
+    });
+
     it('should still allow every grid size on a 1:50k sheet in the same grid', () => {
       assert.equal(getTileName(1_000_000, 2_000_000, 50000, grid), 'YY01');
       assert.equal(getTileName(1_000_000, 2_000_000, 10000, grid), 'YY01_10000_0101');
@@ -142,6 +147,30 @@ describe('getTileName', () => {
     assert.equal(getTileName(3_485_000, 4_418_000, 10000, AucklandIslandsMapSheet), 'AK01_10000_0101');
   });
 });
+
+describe('isPartlyOutside', () => {
+  const left: BBox = [0, 0, 100, 100];
+  const right: BBox = [100, 0, 200, 100];
+  const overlapping: BBox = [50, 0, 150, 100];
+
+  it('should be false inside one sheet', () => {
+    assert.equal(isPartlyOutside([10, 10, 90, 90], [left]), false);
+  });
+  it('should be false across two sheets side by side', () => {
+    assert.equal(isPartlyOutside([50, 10, 150, 90], [left, right]), false);
+  });
+  it('should be false across two overlapping sheets', () => {
+    assert.equal(isPartlyOutside([10, 10, 140, 90], [left, overlapping]), false);
+  });
+  it('should be true when part of the box sticks out', () => {
+    assert.equal(isPartlyOutside([50, 10, 150, 90], [left]), true);
+    assert.equal(isPartlyOutside([10, 50, 90, 150], [left]), true);
+  });
+  it('should ignore slivers thinner than the tolerance', () => {
+    assert.equal(isPartlyOutside([10, 10, 100.1, 90], [left]), false);
+  });
+});
+
 describe('tiffLocation', () => {
   it('get location from tiff', async () => {
     const TiffAs21 = FakeCogTiff.fromTileName('AS21_1000_0101');
@@ -299,6 +328,21 @@ describe('offshore islands', () => {
         assert.deepEqual(location[0]?.tileNames, c.expected);
       });
     }
+
+    it('should warn when part of a TIFF is outside every Kermadec sheet', async (t) => {
+      const warnStub = t.mock.method(logger, 'warn');
+      // KI02's right edge is x 3,521,000, so the right 500m of this TIFF is outside every sheet
+      const location = await extractLocations([kermadecTiff(3_520_500)], 5000);
+      assert.deepEqual(location[0]?.tileNames, ['KI02_5000_0105']);
+      assert.equal(warnStub.mock.callCount(), 1);
+      assert.match(String(warnStub.mock.calls[0]?.arguments[1]), /partly outside the RaoulIslandTM2000 map sheets/);
+    });
+
+    it('should not warn when a TIFF is inside the KI01/KI02 sheets', async (t) => {
+      const warnStub = t.mock.method(logger, 'warn');
+      await extractLocations([kermadecTiff(3_511_500)], 5000);
+      assert.equal(warnStub.mock.callCount(), 0);
+    });
 
     it('should fail for a TIFF outside every Kermadec sheet', async () => {
       await assert.rejects(
