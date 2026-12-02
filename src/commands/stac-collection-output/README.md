@@ -1,6 +1,6 @@
 # stac-collection-output
 
-Read a STAC collection. Outputs implemented field(s): scale.
+Read a STAC collection. Outputs implemented field(s): scale, basemaps_category, basemaps_individual.
 
 ## Usage
 
@@ -8,11 +8,12 @@ stac-collection-output <options>
 
 ### Options
 
-| Usage             | Description                                | Options                                      |
-| ----------------- | ------------------------------------------ | -------------------------------------------- |
-| --config <str>    | Location of role configuration file        | optional                                     |
-| --odr-url <value> | Open Data Registry URL of existing dataset |                                              |
-| --output <value>  | Where to store output files                | default: file:///tmp/stac-collection-output/ |
+| Usage                     | Description                                                                                                                                                                                              | Options                                      |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| --config <str>            | Location of role configuration file                                                                                                                                                                      | optional                                     |
+| --odr-url <value>         | Open Data Registry URL of existing dataset                                                                                                                                                               |                                              |
+| --output <value>          | Where to store output files                                                                                                                                                                              | default: file:///tmp/stac-collection-output/ |
+| --basemaps-aerial <value> | Basemaps aerial map tile set config, e.g. https://raw.githubusercontent.com/linz/basemaps-config/master/config/tileset/aerial.json. Collections with a layer in it are "combined" in basemaps_individual | optional                                     |
 
 ### Flags
 
