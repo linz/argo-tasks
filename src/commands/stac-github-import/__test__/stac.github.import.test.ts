@@ -12,6 +12,7 @@ const memory = new FsMemory();
 const target = 's3://nz-flood-map/new-zealand/flood-depth/present-day_1pct/2193/';
 const folder = 'stac/new-zealand/flood-depth/present-day_1pct/2193';
 const configUrl = 'https://basemaps.linz.govt.nz/?config=any';
+const aerialMap = fsa.toUrl('memory://basemaps/aerial.json');
 
 before(() => {
   fsa.register('memory://', memory);
@@ -38,13 +39,14 @@ describe('commandStacGithubImport', () => {
       items?: string[];
       existing?: string[];
       preview?: boolean;
-      basemapsCategory?: '' | Category;
-      basemapsIndividual?: 'individual' | 'combined';
+      collection?: Record<string, unknown>;
+      basemapsCategory?: '' | 'auto' | Category;
+      basemapsIndividual?: 'auto' | 'individual' | 'combined';
     } = {},
   ): Promise<{ files: GithubFiles[]; body: string | undefined }> {
     const items = options.items ?? [];
     const links = items.map((item) => ({ rel: 'item', href: `./${item}` }));
-    const collection = { id: 'any-id', title: 'any-title', 'linz:region': 'new-zealand', links };
+    const collection = { id: 'any-id', title: 'any-title', 'linz:region': 'new-zealand', links, ...options.collection };
     await fsa.write(fsa.toUrl('memory://source/collection.json'), Buffer.from(JSON.stringify(collection)));
     if (options.preview !== false) await fsa.write(fsa.toUrl('memory://source/config-url'), Buffer.from(configUrl));
     for (const item of items) await fsa.write(fsa.toUrl(`memory://source/${item}`), Buffer.from('{}'));
@@ -70,7 +72,8 @@ describe('commandStacGithubImport', () => {
       copyOption: '--force-no-clobber',
       ticket: '',
       basemapsCategory: options.basemapsCategory ?? '',
-      basemapsIndividual: options.basemapsIndividual ?? 'individual',
+      basemapsIndividual: options.basemapsIndividual ?? 'auto',
+      basemapsAerial: aerialMap,
     });
     return pullRequest;
   }
@@ -143,4 +146,41 @@ describe('commandStacGithubImport', () => {
     assert.equal(parameters['basemaps_individual'], 'combined');
     assert.match(body ?? '', /\*\*Basemaps import:\*\* Urban Aerial Photos, combined$/);
   });
+
+  it('should resolve auto Basemaps import parameters from the collection for linz/imagery', async (t) => {
+    await fsa.write(aerialMap, Buffer.from(JSON.stringify({ layers: [{ name: 'any-slug-2025-0.1m' }] })));
+    const { files, body } = await importCollection(t, 'linz/imagery', {
+      basemapsCategory: 'auto',
+      collection: {
+        'linz:geospatial_category': 'urban-aerial-photos',
+        'linz:lifecycle': 'ongoing',
+        'linz:slug': 'any-slug_2025_0.1m',
+      },
+    });
+
+    const parameters = JSON.parse(files[1]?.content ?? '') as Record<string, string>;
+    assert.equal(parameters['basemaps_category'], 'Urban Aerial Photos');
+    assert.equal(parameters['basemaps_individual'], 'combined');
+    assert.match(body ?? '', /\*\*Basemaps import:\*\* Urban Aerial Photos, combined$/);
+  });
+
+  const NoAuto: { name: string; repoName: string; category: string }[] = [
+    {
+      name: 'a collection without a Basemaps category',
+      repoName: 'linz/imagery',
+      category: 'near-infrared-aerial-photos',
+    },
+    { name: 'outside linz/imagery', repoName: 'linz/elevation', category: 'dem' },
+  ];
+  for (const { name, repoName, category } of NoAuto) {
+    it(`should not add auto Basemaps import parameters for ${name}`, async (t) => {
+      const { files } = await importCollection(t, repoName, {
+        basemapsCategory: 'auto',
+        collection: { 'linz:geospatial_category': category },
+      });
+
+      const parameters = JSON.parse(files[1]?.content ?? '') as Record<string, string>;
+      assert.equal(parameters['basemaps_category'], undefined);
+    });
+  }
 });

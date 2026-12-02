@@ -5,11 +5,20 @@ import type * as st from 'stac-ts';
 
 import { CliInfo } from '../../cli.info.ts';
 import { logger } from '../../log.ts';
+import type { BasemapsIndividual } from '../../utils/basemaps.import.ts';
+import {
+  DefaultAerialMap,
+  getBasemapsCategory,
+  getBasemapsIndividual,
+  isInAerialMap,
+} from '../../utils/basemaps.import.ts';
 import { ConcurrentQueue } from '../../utils/concurrent.queue.ts';
 import { DEFAULT_FORMAT } from '../../utils/config.ts';
 import { protocolAwareString } from '../../utils/filelist.ts';
 import type { GithubFiles } from '../../utils/github.ts';
 import { GithubApi } from '../../utils/github.ts';
+import type { StacCollectionLinz } from '../../utils/metadata.ts';
+import type { Category } from '../basemaps-github/make.cog.github.ts';
 import { Categories } from '../basemaps-github/make.cog.github.ts';
 import { config, registerCli, Url, verbose } from '../common.ts';
 import { prettyPrint } from '../pretty-print/pretty.print.ts';
@@ -62,17 +71,25 @@ export const commandStacGithubImport = command({
       defaultValueIsSerializable: true,
     }),
     basemapsCategory: option({
-      type: oneOf(['', ...Categories]),
+      type: oneOf(['', 'auto', ...Categories]),
       long: 'basemaps-category',
-      description: 'Basemaps import category for the parameters file, empty for no Basemaps import',
+      description: `Basemaps import category for the parameters file, "auto" from the collection (${imageryRepo} only), empty for no Basemaps import`,
       defaultValue: () => '' as const,
       defaultValueIsSerializable: true,
     }),
     basemapsIndividual: option({
-      type: oneOf(['individual', 'combined']),
+      type: oneOf(['auto', 'individual', 'combined']),
       long: 'basemaps-individual',
-      description: 'Basemaps import as a standalone layer (individual) or into the aerial map (combined)',
-      defaultValue: () => 'individual' as const,
+      description:
+        'Basemaps import as a standalone layer (individual) or into the aerial map (combined), "auto" from the collection and aerial map',
+      defaultValue: () => 'auto' as const,
+      defaultValueIsSerializable: true,
+    }),
+    basemapsAerial: option({
+      type: Url,
+      long: 'basemaps-aerial',
+      description: 'Basemaps aerial map tile set config for "auto" --basemaps-individual',
+      defaultValue: () => fsa.toUrl(DefaultAerialMap),
       defaultValueIsSerializable: true,
     }),
   },
@@ -105,7 +122,7 @@ export const commandStacGithubImport = command({
     const targetCollection = new URL('collection.json', args.target);
     const targetCollectionPath = path.join('stac', targetCollection.pathname);
 
-    const collection = await fsa.readJson<st.StacCollection>(sourceCollection);
+    const collection = await fsa.readJson<st.StacCollection & StacCollectionLinz>(sourceCollection);
 
     const rootLink = collection.links.find((f) => f.rel === 'root');
     if (rootLink) {
@@ -132,9 +149,7 @@ export const commandStacGithubImport = command({
     }
     const collectionFileContent = await prettyPrint(JSON.stringify(collection), DEFAULT_FORMAT);
     const collectionFile = { path: targetCollectionPath, content: collectionFileContent };
-    const basemaps = args.basemapsCategory
-      ? { basemaps_category: args.basemapsCategory, basemaps_individual: args.basemapsIndividual }
-      : undefined;
+    const basemaps = await getBasemapsParameters(collection, args);
     if (basemaps) {
       prBody.push(`**Basemaps import:** ${basemaps.basemaps_category}, ${basemaps.basemaps_individual}`);
     }
@@ -166,6 +181,31 @@ export const commandStacGithubImport = command({
     }
   },
 });
+
+/**
+ * Basemaps import parameters for the parameters file, "auto" resolved from the collection
+ *
+ * @returns `undefined` for no Basemaps import
+ */
+async function getBasemapsParameters(
+  collection: st.StacCollection & StacCollectionLinz,
+  args: {
+    repoName: string;
+    basemapsCategory: '' | 'auto' | Category;
+    basemapsIndividual: 'auto' | BasemapsIndividual;
+    basemapsAerial: URL;
+  },
+): Promise<{ basemaps_category: Category; basemaps_individual: BasemapsIndividual } | undefined> {
+  if (args.basemapsCategory === '') return undefined;
+  if (args.basemapsCategory === 'auto' && args.repoName !== imageryRepo) return undefined;
+  const category = args.basemapsCategory === 'auto' ? getBasemapsCategory(collection) : args.basemapsCategory;
+  if (category == null) return undefined;
+  const individual =
+    args.basemapsIndividual === 'auto'
+      ? getBasemapsIndividual(collection, await isInAerialMap(collection, args.basemapsAerial))
+      : args.basemapsIndividual;
+  return { basemaps_category: category, basemaps_individual: individual };
+}
 
 /** All other rel's are set between "root" and "item" */
 const RelPriorityDefault = 50;
