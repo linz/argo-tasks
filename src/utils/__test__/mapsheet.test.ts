@@ -154,19 +154,6 @@ describe('ChathamMapSheet', () => {
     });
   });
 
-  it('should calculate offsets for all six known sheets', () => {
-    for (const ms of ChathamMapSheetData) {
-      assert.deepEqual(ChathamMapSheet.offset(ms.code), ms.origin);
-      assert.equal(ChathamMapSheet.isKnown(ms.code), true);
-    }
-  });
-
-  it('should round trip all six known sheets', () => {
-    for (const ms of ChathamMapSheetData) {
-      assert.equal(ChathamMapSheet.sheetCode(ms.origin.x, ms.origin.y), ms.code);
-    }
-  });
-
   it('should not know invalid or out-of-range sheets', () => {
     assert.equal(ChathamMapSheet.isKnown('CI99'), false);
     assert.equal(ChathamMapSheet.isKnown('CI00'), false); // no associated sheet
@@ -273,8 +260,8 @@ describe('createLookupMapSheet', () => {
   });
 });
 
-describe('offshore island grids', () => {
-  // Expected extents of each grid's first sheet at 1:50k, sourced from its LDS map sheet layer
+describe('lookup grids', () => {
+  // Expected whole-sheet extent of each grid's first sheet, sourced from its LDS map sheet layer
   const grids = [
     {
       grid: CampbellMapSheet,
@@ -310,6 +297,13 @@ describe('offshore island grids', () => {
       epsg: 3791,
       // nz-kermadec-is-topo-25-map-sheets.shp
       first: { code: 'KI01', bbox: [3_501_000, 6_753_000, 3_513_000, 6_771_000] },
+    },
+    {
+      grid: ChathamMapSheet,
+      data: ChathamMapSheetData,
+      epsg: 3793,
+      // nz-chatham-island-linz-map-sheets-topo-150k.shp
+      first: { code: 'CI01', bbox: [3_458_000, 5_140_000, 3_482_000, 5_176_000] },
     },
   ];
 
@@ -368,9 +362,8 @@ describe('KI01/KI02 overlap', () => {
 });
 
 describe('getMapSheet', () => {
-  it('should resolve the mainland and Chatham Islands grids by EPSG code', () => {
+  it('should resolve the mainland grid by EPSG code', () => {
     assert.equal(getMapSheet(2193), MapSheet);
-    assert.equal(getMapSheet(3793), ChathamMapSheet);
   });
 
   it('should throw for an unsupported target EPSG', () => {

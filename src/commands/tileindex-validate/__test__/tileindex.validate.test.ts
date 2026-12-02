@@ -15,11 +15,13 @@ import type { FileListEntryClass } from '../../../utils/filelist.ts';
 import { isTiff } from '../../../utils/geotiff.ts';
 import type { GridSize } from '../../../utils/mapsheet.ts';
 import {
+  AntipodesIslandsMapSheet,
   AucklandIslandsMapSheet,
   CampbellMapSheet,
   ChathamMapSheet,
   createLookupMapSheet,
   MapSheet,
+  RaoulIslandMapSheet,
 } from '../../../utils/mapsheet.ts';
 import { createTiff, Url } from '../../common.ts';
 import {
@@ -215,7 +217,7 @@ describe('tiffLocation', () => {
   it('should fail for a source EPSG with no known map sheet grid when no target-epsg is given', async () => {
     // 3857 has no map sheet grid of its own, and with no explicit target-epsg there is nothing to
     // reproject into - this must fail loudly rather than silently mis-tiling (as previously happened
-    // for Chatham Islands imagery, see the "Chatham Islands" test below).
+    // for Chatham Islands imagery, see the lookup grid tests in "offshore islands").
     const TiffAy29 = FakeCogTiff.fromTileName('AY29_1000_0101');
     TiffAy29.images[0].epsg = 3857;
     TiffAy29.images[0].origin[0] = 19128043.69337794;
@@ -233,50 +235,35 @@ describe('tiffLocation', () => {
     TiffAy29.images[0].epsg = 0; // make the projection failing
     await assert.rejects(extractLocations([TiffAs21, TiffAy29].map(toSource), 1000));
   });
-
-  it('should tile Chatham Islands (EPSG:3793) imagery against the Chatham grid when explicitly requested', async () => {
-    const chathamTileIndex = ChathamMapSheet.getMapTileIndex('CI06_5000_0507');
-    if (chathamTileIndex == null) throw new Error('Failed to compute test fixture tile index');
-
-    const TiffCI06 = new FakeCogTiff('s3://path/CI06_5000_0507.tiff', {
-      origin: [chathamTileIndex.origin.x, chathamTileIndex.origin.y],
-      size: { width: chathamTileIndex.width, height: chathamTileIndex.height },
-      epsg: 3793,
-    });
-
-    const location = await extractLocations([TiffCI06].map(toSource), 5000, undefined, 3793);
-    assert.deepEqual(location[0]?.tileNames, ['CI06_5000_0507']);
-  });
-
-  it('should tile Chatham Islands (EPSG:3793) imagery against the Chatham grid by default, with no target-epsg given', async () => {
-    const chathamTileIndex = ChathamMapSheet.getMapTileIndex('CI06_5000_0507');
-    if (chathamTileIndex == null) throw new Error('Failed to compute test fixture tile index');
-
-    const TiffCI06 = new FakeCogTiff('s3://path/CI06_5000_0507.tiff', {
-      origin: [chathamTileIndex.origin.x, chathamTileIndex.origin.y],
-      size: { width: chathamTileIndex.width, height: chathamTileIndex.height },
-      epsg: 3793,
-    });
-
-    const location = await extractLocations([TiffCI06].map(toSource), 5000);
-    assert.deepEqual(location[0]?.tileNames, ['CI06_5000_0507']);
-  });
 });
 
 describe('offshore islands', () => {
-  it('should tile Campbell Island (EPSG:3789) imagery, loading its projection from @basemaps/geo', async () => {
-    const tileIndex = CampbellMapSheet.getMapTileIndex('CM01_5000_0101');
-    if (tileIndex == null) throw new Error('Failed to compute test fixture tile index');
+  const gridCases = [
+    { grid: ChathamMapSheet, tile: 'CI06_5000_0507', epsg: 3793 },
+    { grid: AucklandIslandsMapSheet, tile: 'AK01_5000_0101', epsg: 3788 },
+    { grid: AucklandIslandsMapSheet, tile: 'SI01_5000_0505', epsg: 3788 },
+    { grid: CampbellMapSheet, tile: 'CM01_5000_0101', epsg: 3789 },
+    { grid: AntipodesIslandsMapSheet, tile: 'AI01_5000_0101', epsg: 3790 },
+    { grid: RaoulIslandMapSheet, tile: 'KI03_5000_0303', epsg: 3791 },
+  ];
 
-    const TiffCM01 = new FakeCogTiff('s3://path/CM01_5000_0101.tiff', {
-      origin: [tileIndex.origin.x, tileIndex.origin.y],
-      size: { width: tileIndex.width, height: tileIndex.height },
-      epsg: 3789,
-    });
+  for (const { grid, tile, epsg } of gridCases) {
+    for (const targetEpsg of [undefined, epsg]) {
+      it(`should tile ${tile} (EPSG:${epsg}) against ${grid.name} with target EPSG ${targetEpsg ?? 'default'}`, async () => {
+        const tileIndex = grid.getMapTileIndex(tile);
+        if (tileIndex == null) throw new Error(`Failed to compute test fixture tile index for ${tile}`);
 
-    const location = await extractLocations([TiffCM01].map(toSource), 5000);
-    assert.deepEqual(location[0]?.tileNames, ['CM01_5000_0101']);
-  });
+        const tiff = new FakeCogTiff(`s3://path/${tile}.tiff`, {
+          origin: [tileIndex.origin.x, tileIndex.origin.y],
+          size: { width: tileIndex.width, height: tileIndex.height },
+          epsg,
+        });
+
+        const location = await extractLocations([tiff].map(toSource), 5000, undefined, targetEpsg);
+        assert.deepEqual(location[0]?.tileNames, [tile]);
+      });
+    }
+  }
 
   describe('Kermadec KI01/KI02 overlap', () => {
     // KI01 is x 3,501,000-3,513,000, KI02 is x 3,509,000-3,521,000, both 1:25k with tops at y 6,771,000
