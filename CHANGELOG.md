@@ -1,5 +1,12 @@
 # Changelog
 
+## [8.7.0](https://github.com/linz/argo-tasks/compare/v8.6.0...v8.7.0) (2026-12-02)
+
+
+### Features
+
+* offshore islands mapsheets TDE-2266 ([#1457](https://github.com/linz/argo-tasks/issues/1457)) ([f8e655d](https://github.com/linz/argo-tasks/commit/f8e655df2457a5e32ab178357391e835b8b2579b))
+
 ## [8.6.0](https://github.com/linz/argo-tasks/compare/v8.5.0...v8.6.0) (2026-11-29)
 
 
