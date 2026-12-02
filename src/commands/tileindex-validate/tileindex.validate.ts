@@ -1130,6 +1130,8 @@ export function isPartlyOutside(bbox: BBox, sheets: BBox[], minMeters = 0.15): b
  * For every sheet the bbox touches, lists that sheet's own tiles named with that sheet's code, so data in an
  * overlap (eg KI01/KI02) goes to both sheets' tiles and a tile is never renamed as an overlapping sheet's tile.
  */
+// FIXME: getLookupCovering, getCovering and getTileName each re-calculate tile size, grid size checks and
+// tile name formatting. Move these into shared helpers when aligning the mainland with the lookup grid logic
 function getLookupCovering(
   bbox: BBox,
   gridSize: GridSize,
