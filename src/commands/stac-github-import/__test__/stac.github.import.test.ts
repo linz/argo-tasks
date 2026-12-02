@@ -135,52 +135,62 @@ describe('commandStacGithubImport', () => {
     );
   });
 
-  it('should add the Basemaps import parameters', async (t) => {
-    const { files, body } = await importCollection(t, 'linz/imagery', {
-      basemapsCategory: 'Urban Aerial Photos',
-      basemapsIndividual: 'combined',
-    });
-
-    const parameters = JSON.parse(files[1]?.content ?? '') as Record<string, string>;
-    assert.equal(parameters['basemaps_category'], 'Urban Aerial Photos');
-    assert.equal(parameters['basemaps_individual'], 'combined');
-    assert.match(body ?? '', /\*\*Basemaps import:\*\* Urban Aerial Photos, combined$/);
-  });
-
-  it('should resolve auto Basemaps import parameters from the collection for linz/imagery', async (t) => {
-    await fsa.write(aerialMap, Buffer.from(JSON.stringify({ layers: [{ name: 'any-slug-2025-0.1m' }] })));
-    const { files, body } = await importCollection(t, 'linz/imagery', {
-      basemapsCategory: 'auto',
-      collection: {
-        'linz:geospatial_category': 'urban-aerial-photos',
-        'linz:lifecycle': 'ongoing',
-        'linz:slug': 'any-slug_2025_0.1m',
-      },
-    });
-
-    const parameters = JSON.parse(files[1]?.content ?? '') as Record<string, string>;
-    assert.equal(parameters['basemaps_category'], 'Urban Aerial Photos');
-    assert.equal(parameters['basemaps_individual'], 'combined');
-    assert.match(body ?? '', /\*\*Basemaps import:\*\* Urban Aerial Photos, combined$/);
-  });
-
-  const NoAuto: { name: string; repoName: string; category: string }[] = [
+  const BasemapsCases: {
+    name: string;
+    repoName: string;
+    options: Parameters<typeof importCollection>[2];
+    expected: { basemaps_category?: string; basemaps_individual?: string };
+  }[] = [
     {
-      name: 'a collection without a Basemaps category',
+      name: 'explicit values',
       repoName: 'linz/imagery',
-      category: 'near-infrared-aerial-photos',
+      options: { basemapsCategory: 'Urban Aerial Photos', basemapsIndividual: 'combined' },
+      expected: { basemaps_category: 'Urban Aerial Photos', basemaps_individual: 'combined' },
     },
-    { name: 'outside linz/imagery', repoName: 'linz/elevation', category: 'dem' },
-  ];
-  for (const { name, repoName, category } of NoAuto) {
-    it(`should not add auto Basemaps import parameters for ${name}`, async (t) => {
-      const { files } = await importCollection(t, repoName, {
+    {
+      name: 'explicit values outside linz/imagery',
+      repoName: 'linz/elevation',
+      options: { basemapsCategory: 'Elevation', basemapsIndividual: 'combined' },
+      expected: { basemaps_category: 'Elevation', basemaps_individual: 'combined' },
+    },
+    {
+      name: 'auto from a linz/imagery collection in the aerial map',
+      repoName: 'linz/imagery',
+      options: {
         basemapsCategory: 'auto',
-        collection: { 'linz:geospatial_category': category },
-      });
+        collection: {
+          'linz:geospatial_category': 'urban-aerial-photos',
+          'linz:lifecycle': 'ongoing',
+          'linz:slug': 'any-slug_2025_0.1m',
+        },
+      },
+      expected: { basemaps_category: 'Urban Aerial Photos', basemaps_individual: 'combined' },
+    },
+    {
+      name: 'auto for a collection without a Basemaps category',
+      repoName: 'linz/imagery',
+      options: { basemapsCategory: 'auto', collection: { 'linz:geospatial_category': 'near-infrared-aerial-photos' } },
+      expected: {},
+    },
+    {
+      name: 'auto outside linz/imagery',
+      repoName: 'linz/elevation',
+      options: { basemapsCategory: 'auto', collection: { 'linz:geospatial_category': 'dem' } },
+      expected: {},
+    },
+  ];
+  for (const { name, repoName, options, expected } of BasemapsCases) {
+    it(`should write the Basemaps import parameters for ${name}`, async (t) => {
+      await fsa.write(aerialMap, Buffer.from(JSON.stringify({ layers: [{ name: 'any-slug-2025-0.1m' }] })));
+      const { files, body } = await importCollection(t, repoName, options);
 
       const parameters = JSON.parse(files[1]?.content ?? '') as Record<string, string>;
-      assert.equal(parameters['basemaps_category'], undefined);
+      const basemaps = Object.fromEntries(Object.entries(parameters).filter(([key]) => key.startsWith('basemaps_')));
+      assert.deepEqual(basemaps, expected);
+      const line = expected.basemaps_category
+        ? `**Basemaps import:** ${expected.basemaps_category}, ${expected.basemaps_individual}`
+        : '**Basemaps import:**';
+      assert.equal(body?.includes(line), expected.basemaps_category != null);
     });
   }
 });
