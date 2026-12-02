@@ -3,10 +3,10 @@ import assert from 'node:assert';
 import { afterEach, before, describe, it } from 'node:test';
 import type { StacCollection } from 'stac-ts';
 
-import type { Category } from '../../commands/basemaps-github/make.cog.github.ts';
-import type { BasemapsIndividual } from '../basemaps.import.ts';
-import { getBasemapsCategory, getBasemapsIndividual, isInAerialMap } from '../basemaps.import.ts';
-import type { GeospatialDataCategory, StacCollectionLinz } from '../metadata.ts';
+import type { GeospatialDataCategory, StacCollectionLinz } from '../../../utils/metadata.ts';
+import type { Category } from '../../basemaps-github/make.cog.github.ts';
+import type { BasemapsIndividual } from '../stac.github.import.ts';
+import { getBasemapsCategory, getBasemapsIndividual, isInAerialMap } from '../stac.github.import.ts';
 
 /** Completed, non-event urban aerial photos captured in 2025 */
 const Collection: StacCollection & StacCollectionLinz = {
