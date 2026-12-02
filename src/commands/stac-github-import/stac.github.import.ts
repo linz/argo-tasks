@@ -10,6 +10,7 @@ import { DEFAULT_FORMAT } from '../../utils/config.ts';
 import { protocolAwareString } from '../../utils/filelist.ts';
 import type { GithubFiles } from '../../utils/github.ts';
 import { GithubApi } from '../../utils/github.ts';
+import { Categories } from '../basemaps-github/make.cog.github.ts';
 import { config, registerCli, Url, verbose } from '../common.ts';
 import { prettyPrint } from '../pretty-print/pretty.print.ts';
 
@@ -58,6 +59,20 @@ export const commandStacGithubImport = command({
       long: 'ticket',
       description: 'Associated JIRA ticket e.g. AIP-74',
       defaultValue: () => '',
+      defaultValueIsSerializable: true,
+    }),
+    basemapsCategory: option({
+      type: oneOf(['', ...Categories]),
+      long: 'basemaps-category',
+      description: 'Basemaps import category for the parameters file, empty for no Basemaps import',
+      defaultValue: () => '' as const,
+      defaultValueIsSerializable: true,
+    }),
+    basemapsIndividual: option({
+      type: oneOf(['individual', 'combined']),
+      long: 'basemaps-individual',
+      description: 'Basemaps import as a standalone layer (individual) or into the aerial map (combined)',
+      defaultValue: () => 'individual' as const,
       defaultValueIsSerializable: true,
     }),
   },
@@ -117,6 +132,12 @@ export const commandStacGithubImport = command({
     }
     const collectionFileContent = await prettyPrint(JSON.stringify(collection), DEFAULT_FORMAT);
     const collectionFile = { path: targetCollectionPath, content: collectionFileContent };
+    const basemaps = args.basemapsCategory
+      ? { basemaps_category: args.basemapsCategory, basemaps_individual: args.basemapsIndividual }
+      : undefined;
+    if (basemaps) {
+      prBody.push(`**Basemaps import:** ${basemaps.basemaps_category}, ${basemaps.basemaps_individual}`);
+    }
     const parametersFileContent = {
       source: args.source,
       target: args.target,
@@ -124,6 +145,7 @@ export const commandStacGithubImport = command({
       copy_option: args.copyOption,
       region: collection['linz:region'],
       flatten: 'false',
+      ...basemaps,
     };
     const parametersFile = {
       path: `publish-odr-parameters/${collection.id}-${Date.now()}.yaml`,

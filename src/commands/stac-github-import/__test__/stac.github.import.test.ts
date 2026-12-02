@@ -5,6 +5,7 @@ import { afterEach, before, beforeEach, describe, it } from 'node:test';
 
 import type { GithubFiles } from '../../../utils/github.ts';
 import { GithubApi } from '../../../utils/github.ts';
+import type { Category } from '../../basemaps-github/make.cog.github.ts';
 import { commandStacGithubImport } from '../stac.github.import.ts';
 
 const memory = new FsMemory();
@@ -33,7 +34,13 @@ describe('commandStacGithubImport', () => {
   async function importCollection(
     t: TestContext,
     repoName: string,
-    options: { items?: string[]; existing?: string[]; preview?: boolean } = {},
+    options: {
+      items?: string[];
+      existing?: string[];
+      preview?: boolean;
+      basemapsCategory?: '' | Category;
+      basemapsIndividual?: 'individual' | 'combined';
+    } = {},
   ): Promise<{ files: GithubFiles[]; body: string | undefined }> {
     const items = options.items ?? [];
     const links = items.map((item) => ({ rel: 'item', href: `./${item}` }));
@@ -62,6 +69,8 @@ describe('commandStacGithubImport', () => {
       repoName,
       copyOption: '--force-no-clobber',
       ticket: '',
+      basemapsCategory: options.basemapsCategory ?? '',
+      basemapsIndividual: options.basemapsIndividual ?? 'individual',
     });
     return pullRequest;
   }
@@ -121,5 +130,17 @@ describe('commandStacGithubImport', () => {
       files.map((f) => f.path.replace(/-\d+\.yaml$/, '.yaml')),
       [`${folder}/collection.json`, 'publish-odr-parameters/any-id.yaml'],
     );
+  });
+
+  it('should add the Basemaps import parameters', async (t) => {
+    const { files, body } = await importCollection(t, 'linz/imagery', {
+      basemapsCategory: 'Urban Aerial Photos',
+      basemapsIndividual: 'combined',
+    });
+
+    const parameters = JSON.parse(files[1]?.content ?? '') as Record<string, string>;
+    assert.equal(parameters['basemaps_category'], 'Urban Aerial Photos');
+    assert.equal(parameters['basemaps_individual'], 'combined');
+    assert.match(body ?? '', /\*\*Basemaps import:\*\* Urban Aerial Photos, combined$/);
   });
 });
