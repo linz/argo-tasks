@@ -81,18 +81,20 @@ describe('GeneratePathImagery', () => {
     };
     assert.equal(generatePath(metadata), 's3://nz-imagery/waikato/waikato_sn11978_1992-1995_0.4m/rgb/2193/');
   });
+
+  it('Should match - near-infrared aerial photos from slug', () => {
+    const metadata: PathMetadata = {
+      targetBucketName: 'nz-imagery',
+      geospatialCategory: 'near-infrared-aerial-photos',
+      region: 'auckland',
+      slug: 'auckland_2023_0.3m',
+      gsd: 0.3,
+      epsg: 2193,
+    };
+    assert.equal(generatePath(metadata), 's3://nz-imagery/auckland/auckland_2023_0.3m/rgbnir/2193/');
+  });
 });
-it('Should match - near-infrared aerial photos from slug', () => {
-  const metadata: PathMetadata = {
-    targetBucketName: 'nz-imagery',
-    geospatialCategory: 'near-infrared-aerial-photos',
-    region: 'auckland',
-    slug: 'auckland_2023_0.3m',
-    gsd: 0.3,
-    epsg: 2193,
-  };
-  assert.equal(generatePath(metadata), 's3://nz-imagery/auckland/auckland_2023_0.3m/rgbnir/2193/');
-});
+
 describe('GeneratePathHillshade', () => {
   it('Should match - DEM hillshade 8m igor', () => {
     const metadata: PathMetadata = {
@@ -217,20 +219,6 @@ describe('GeneratePathGeospatialDataCategories', () => {
   });
 });
 
-describe('GeneratePathImagery', () => {
-  it('Should match - urban aerial from slug', () => {
-    const metadata: PathMetadata = {
-      targetBucketName: 'nz-imagery',
-      geospatialCategory: 'urban-aerial-photos',
-      region: 'auckland',
-      slug: 'auckland_2023_0.3m',
-      gsd: 0.3,
-      epsg: 2193,
-    };
-    assert.equal(generatePath(metadata), 's3://nz-imagery/auckland/auckland_2023_0.3m/rgb/2193/');
-  });
-});
-
 describe('epsg', () => {
   const TiffEPSG = new FakeCogTiff('s3://path/fake.tiff', {
     epsg: 2193,
@@ -244,6 +232,12 @@ describe('epsg', () => {
       extractEpsg(TiffNoEPSG);
     }, Error);
   });
+  for (const epsg of [3788, 3789, 3790, 3791]) {
+    it(`Should return offshore island EPSG:${epsg} from the map sheet registry`, () => {
+      const tiff = new FakeCogTiff('s3://path/fake.tiff', { epsg });
+      assert.equal(extractEpsg(tiff), epsg);
+    });
+  }
   const TiffInvalidEPSG = new FakeCogTiff('s3://path/fake.tiff', { epsg: 2319 });
   it('Should fail - invalid EPSG code', () => {
     assert.throws(() => {

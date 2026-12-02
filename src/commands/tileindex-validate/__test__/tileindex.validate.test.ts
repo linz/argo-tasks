@@ -14,7 +14,15 @@ import { ConcurrentQueue } from '../../../utils/concurrent.queue.ts';
 import type { FileListEntryClass } from '../../../utils/filelist.ts';
 import { isTiff } from '../../../utils/geotiff.ts';
 import type { GridSize } from '../../../utils/mapsheet.ts';
-import { ChathamMapSheet, MapSheet } from '../../../utils/mapsheet.ts';
+import {
+  AntipodesIslandsMapSheet,
+  AucklandIslandsMapSheet,
+  CampbellMapSheet,
+  ChathamMapSheet,
+  createLookupMapSheet,
+  MapSheet,
+  RaoulIslandMapSheet,
+} from '../../../utils/mapsheet.ts';
 import { createTiff, Url } from '../../common.ts';
 import {
   commandTileIndexValidate,
@@ -25,6 +33,7 @@ import {
   getTileName,
   GridSizeFromString,
   groupByTileName,
+  isPartlyOutside,
   PointCloudSource,
   reprojectIfNeeded,
   SourceEpsgFromString,
@@ -94,7 +103,76 @@ describe('getTileName', () => {
       }
     }
   });
+
+  describe('lookup grids with scattered and 1:25k sheets', () => {
+    // A made-up grid: a normal 1:50k sheet, plus a 1:25k sheet (12,000m x 18,000m) that is
+    // NOT aligned to the 1:50k sheet's grid (51,000m / 100,000m away), like Snares vs Auckland Islands
+    const grid = createLookupMapSheet({
+      name: 'TestGrid',
+      crs: 1234,
+      sheets: [
+        { code: 'YY01', origin: { x: 1_000_000, y: 2_000_000 } },
+        { code: 'YY02', origin: { x: 1_051_000, y: 1_900_000 }, scale: 25_000 },
+      ],
+    });
+
+    it('should name tiles from the 1:25k sheet corner, not the grid origin', () => {
+      assert.equal(getTileName(1_051_000, 1_900_000, 5000, grid), 'YY02_5000_0101'); // top left tile
+      assert.equal(getTileName(1_054_600, 1_891_000, 5000, grid), 'YY02_5000_0302'); // middle of row 3, col 2
+      assert.equal(getTileName(1_060_600, 1_883_800, 5000, grid), 'YY02_5000_0505'); // middle of the bottom right tile
+    });
+
+    it('should allow 1:1k and 1:500 on a 1:25k sheet', () => {
+      assert.equal(getTileName(1_051_000, 1_900_000, 1000, grid), 'YY02_1000_0101');
+      assert.equal(getTileName(1_051_000, 1_900_000, 500, grid), 'YY02_500_001001');
+    });
+
+    it('should reject grid sizes that do not divide a 1:25k sheet', () => {
+      assert.throws(() => getTileName(1_051_000, 1_900_000, 10000, grid), /does not divide/);
+      assert.throws(() => getTileName(1_051_000, 1_900_000, 2000, grid), /does not divide/);
+      assert.throws(() => getTileName(1_051_000, 1_900_000, 50000, grid));
+    });
+
+    it('should throw for a point outside every sheet', () => {
+      assert.throws(() => getTileName(1_200_000, 2_000_000, 5000, grid), /Unknown map sheet "YY18" for TestGrid/);
+    });
+
+    it('should still allow every grid size on a 1:50k sheet in the same grid', () => {
+      assert.equal(getTileName(1_000_000, 2_000_000, 50000, grid), 'YY01');
+      assert.equal(getTileName(1_000_000, 2_000_000, 10000, grid), 'YY01_10000_0101');
+      assert.equal(getTileName(1_000_000, 2_000_000, 2000, grid), 'YY01_2000_0101');
+    });
+  });
+
+  it('should name Auckland Islands tiles the same as before', () => {
+    assert.equal(getTileName(3_485_000, 4_418_000, 50000, AucklandIslandsMapSheet), 'AK01');
+    assert.equal(getTileName(3_485_000, 4_418_000, 10000, AucklandIslandsMapSheet), 'AK01_10000_0101');
+  });
 });
+
+describe('isPartlyOutside', () => {
+  const left: BBox = [0, 0, 100, 100];
+  const right: BBox = [100, 0, 200, 100];
+  const overlapping: BBox = [50, 0, 150, 100];
+
+  it('should be false inside one sheet', () => {
+    assert.equal(isPartlyOutside([10, 10, 90, 90], [left]), false);
+  });
+  it('should be false across two sheets side by side', () => {
+    assert.equal(isPartlyOutside([50, 10, 150, 90], [left, right]), false);
+  });
+  it('should be false across two overlapping sheets', () => {
+    assert.equal(isPartlyOutside([10, 10, 140, 90], [left, overlapping]), false);
+  });
+  it('should be true when part of the box sticks out', () => {
+    assert.equal(isPartlyOutside([50, 10, 150, 90], [left]), true);
+    assert.equal(isPartlyOutside([10, 50, 90, 150], [left]), true);
+  });
+  it('should ignore slivers thinner than the tolerance', () => {
+    assert.equal(isPartlyOutside([10, 10, 100.1, 90], [left]), false);
+  });
+});
+
 describe('tiffLocation', () => {
   it('get location from tiff', async () => {
     const TiffAs21 = FakeCogTiff.fromTileName('AS21_1000_0101');
@@ -139,7 +217,7 @@ describe('tiffLocation', () => {
   it('should fail for a source EPSG with no known map sheet grid when no target-epsg is given', async () => {
     // 3857 has no map sheet grid of its own, and with no explicit target-epsg there is nothing to
     // reproject into - this must fail loudly rather than silently mis-tiling (as previously happened
-    // for Chatham Islands imagery, see the "Chatham Islands" test below).
+    // for Chatham Islands imagery, see the lookup grid tests in "offshore islands").
     const TiffAy29 = FakeCogTiff.fromTileName('AY29_1000_0101');
     TiffAy29.images[0].epsg = 3857;
     TiffAy29.images[0].origin[0] = 19128043.69337794;
@@ -157,33 +235,112 @@ describe('tiffLocation', () => {
     TiffAy29.images[0].epsg = 0; // make the projection failing
     await assert.rejects(extractLocations([TiffAs21, TiffAy29].map(toSource), 1000));
   });
+});
 
-  it('should tile Chatham Islands (EPSG:3793) imagery against the Chatham grid when explicitly requested', async () => {
-    const chathamTileIndex = ChathamMapSheet.getMapTileIndex('CI06_5000_0507');
-    if (chathamTileIndex == null) throw new Error('Failed to compute test fixture tile index');
+describe('offshore islands', () => {
+  const gridCases = [
+    { grid: ChathamMapSheet, tile: 'CI06_5000_0507', epsg: 3793 },
+    { grid: AucklandIslandsMapSheet, tile: 'AK01_5000_0101', epsg: 3788 },
+    { grid: AucklandIslandsMapSheet, tile: 'SI01_5000_0505', epsg: 3788 },
+    { grid: CampbellMapSheet, tile: 'CM01_5000_0101', epsg: 3789 },
+    { grid: AntipodesIslandsMapSheet, tile: 'AI01_5000_0101', epsg: 3790 },
+    { grid: RaoulIslandMapSheet, tile: 'KI03_5000_0303', epsg: 3791 },
+  ];
 
-    const TiffCI06 = new FakeCogTiff('s3://path/CI06_5000_0507.tiff', {
-      origin: [chathamTileIndex.origin.x, chathamTileIndex.origin.y],
-      size: { width: chathamTileIndex.width, height: chathamTileIndex.height },
-      epsg: 3793,
+  for (const { grid, tile, epsg } of gridCases) {
+    for (const targetEpsg of [undefined, epsg]) {
+      it(`should tile ${tile} (EPSG:${epsg}) against ${grid.name} with target EPSG ${targetEpsg ?? 'default'}`, async () => {
+        const tileIndex = grid.getMapTileIndex(tile);
+        if (tileIndex == null) throw new Error(`Failed to compute test fixture tile index for ${tile}`);
+
+        const tiff = new FakeCogTiff(`s3://path/${tile}.tiff`, {
+          origin: [tileIndex.origin.x, tileIndex.origin.y],
+          size: { width: tileIndex.width, height: tileIndex.height },
+          epsg,
+        });
+
+        const location = await extractLocations([tiff].map(toSource), 5000, undefined, targetEpsg);
+        assert.deepEqual(location[0]?.tileNames, [tile]);
+      });
+    }
+  }
+
+  describe('Kermadec KI01/KI02 overlap', () => {
+    // KI01 is x 3,501,000-3,513,000, KI02 is x 3,509,000-3,521,000, both 1:25k with tops at y 6,771,000
+    const kermadecTiff = (x: number, y = 6_769_000): TiffSource =>
+      toSource(
+        new FakeCogTiff('s3://path/ki.tiff', { origin: [x, y], size: { width: 1_000, height: 1_000 }, epsg: 3791 }),
+      );
+
+    it('should send seam data to both KI01 and KI02 tiles where the sheets overlap', async () => {
+      // A TIFF crossing KI01's right edge (x 3,513,000) into KI02. KI02 starts inside KI01 (x 3,509,000) so
+      // their 1:5k tile columns don't line up: KI01_5000_0105 and KI02_5000_0102 overlap by 1,600m.
+      // KI02_5000_0101 and 0201 start inside KI01; they used to be renamed as KI01 tiles and lose this data
+      const tiff = new FakeCogTiff('s3://path/seam.tiff', {
+        origin: [3_510_000, 6_769_000],
+        size: { width: 6_000, height: 3_000 },
+        epsg: 3791,
+      });
+
+      const location = await extractLocations([tiff].map(toSource), 5000);
+      assert.deepEqual(location[0]?.tileNames, [
+        'KI01_5000_0104',
+        'KI01_5000_0105',
+        'KI01_5000_0204',
+        'KI01_5000_0205',
+        'KI02_5000_0101',
+        'KI02_5000_0102',
+        'KI02_5000_0103',
+        'KI02_5000_0201',
+        'KI02_5000_0202',
+        'KI02_5000_0203',
+      ]);
     });
 
-    const location = await extractLocations([TiffCI06].map(toSource), 5000, undefined, 3793);
-    assert.deepEqual(location[0]?.tileNames, ['CI06_5000_0507']);
-  });
+    const cases: { name: string; x: number; expected: string[] }[] = [
+      {
+        name: 'only KI02 tiles for a TIFF past KI01s right edge',
+        x: 3_513_500,
+        expected: ['KI02_5000_0102', 'KI02_5000_0103'],
+      },
+      {
+        name: 'both sheets tiles for a TIFF in the overlap',
+        x: 3_511_500,
+        expected: ['KI01_5000_0105', 'KI02_5000_0102'],
+      },
+    ];
+    for (const c of cases) {
+      it(`should give ${c.name}`, async () => {
+        const location = await extractLocations([kermadecTiff(c.x)], 5000);
+        assert.deepEqual(location[0]?.tileNames, c.expected);
+      });
+    }
 
-  it('should tile Chatham Islands (EPSG:3793) imagery against the Chatham grid by default, with no target-epsg given', async () => {
-    const chathamTileIndex = ChathamMapSheet.getMapTileIndex('CI06_5000_0507');
-    if (chathamTileIndex == null) throw new Error('Failed to compute test fixture tile index');
-
-    const TiffCI06 = new FakeCogTiff('s3://path/CI06_5000_0507.tiff', {
-      origin: [chathamTileIndex.origin.x, chathamTileIndex.origin.y],
-      size: { width: chathamTileIndex.width, height: chathamTileIndex.height },
-      epsg: 3793,
+    it('should warn when part of a TIFF is outside every Kermadec sheet', async (t) => {
+      const warnStub = t.mock.method(logger, 'warn');
+      // KI02's right edge is x 3,521,000, so the right 500m of this TIFF is outside every sheet
+      const location = await extractLocations([kermadecTiff(3_520_500)], 5000);
+      assert.deepEqual(location[0]?.tileNames, ['KI02_5000_0105']);
+      assert.equal(warnStub.mock.callCount(), 1);
+      assert.match(String(warnStub.mock.calls[0]?.arguments[1]), /partly outside the RaoulIslandTM2000 map sheets/);
     });
 
-    const location = await extractLocations([TiffCI06].map(toSource), 5000);
-    assert.deepEqual(location[0]?.tileNames, ['CI06_5000_0507']);
+    it('should not warn when a TIFF is inside the KI01/KI02 sheets', async (t) => {
+      const warnStub = t.mock.method(logger, 'warn');
+      await extractLocations([kermadecTiff(3_511_500)], 5000);
+      assert.equal(warnStub.mock.callCount(), 0);
+    });
+
+    it('should fail for a TIFF outside every Kermadec sheet', async () => {
+      await assert.rejects(
+        extractLocations([kermadecTiff(3_600_000)], 5000),
+        /outside the RaoulIslandTM2000 map sheets/,
+      );
+    });
+
+    it('should fail for 1:50k tiles on a 1:25k sheet', async () => {
+      await assert.rejects(extractLocations([kermadecTiff(3_502_000)], 50000), /is a full 1:50k sheet/);
+    });
   });
 });
 

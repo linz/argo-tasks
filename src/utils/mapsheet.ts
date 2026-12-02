@@ -1,4 +1,4 @@
-import { EpsgCode } from '@basemaps/geo';
+import { EpsgCode, ProjectionLoader } from '@basemaps/geo';
 
 /** Parse topographic map sheet names in the format `${mapSheet}_${gridSize}_${y}${x}` */
 const MapSheetRegex = /(?<sheetCode>[A-Z]{2}\d{2})(_(?<gridSize>\d+)_(?<tileId>\d+))?/;
@@ -83,6 +83,13 @@ export interface MapSheetLike {
   isKnown(sheet: string): boolean;
   /** Get the expected origin and map sheet information from a file name */
   getMapTileIndex(fileName: string): MapTileIndex | null;
+  /** Size of a specific map sheet (meters): 24,000 x 36,000 at 1:50k, 12,000 x 18,000 at 1:25k */
+  sheetSize(sheetCode: string): Size;
+  /**
+   * Codes of the sheets whose bounds intersect `bbox` [minX, minY, maxX, maxY], for grids that are a list of
+   * (possibly overlapping) sheets rather than a regular grid, see {@link createLookupMapSheet}
+   */
+  sheetsIntersecting?(bbox: [number, number, number, number]): string[];
 }
 
 const charA = 'A'.charCodeAt(0);
@@ -125,8 +132,9 @@ function computeMapTileIndex(fileName: string, mapSheet: MapSheetLike): MapTileI
     out.y = mapSheetOffset.y;
     out.x = mapSheetOffset.x;
     out.origin = mapSheetOffset;
-    out.width = mapSheet.width;
-    out.height = mapSheet.height;
+    const size = mapSheet.sheetSize(sheetCode);
+    out.width = size.width;
+    out.height = size.height;
     // As in NZTM negative Y goes north, the minY is actually the bottom right point
     out.bbox = [out.origin.x, out.origin.y - out.height, out.origin.x + out.width, out.origin.y];
     return out;
@@ -281,6 +289,11 @@ export const MapSheet = {
     return computeTileSize(MapSheet, gridSize, x, y);
   },
 
+  /** Size of a map sheet (meters), every mainland sheet is 1:50k */
+  sheetSize(_sheetCode: string): Size {
+    return { width: MapSheet.width, height: MapSheet.height };
+  },
+
   /**
    * Is this mapsheet part of the known mapsheet ranges
    *
@@ -364,17 +377,157 @@ export const SheetRanges = {
   CK: [[7, 9]],
 } as const;
 
-/** A single Chatham Islands Topo50 map sheet */
-export interface ChathamSheetDefinition {
+/** A single Topo50 map sheet in a lookup based grid, see {@link createLookupMapSheet} */
+export interface LookupSheetDefinition {
   /** Sheet code, eg "CI06" */
   code: string;
-  /** Row of the sheet in the Chatham Islands map sheet grid, 0 is the northernmost row */
-  row: number;
-  /** Column of the sheet in the Chatham Islands map sheet grid, 0 is the westernmost column */
-  col: number;
-  /** Top left point of the sheet, in EPSG:3793 */
+  /** Top left point of the sheet, in the grid's CRS */
   origin: Point;
+  /** Map scale of the sheet, defaults to 50_000. 1:25k sheets (eg Snares) are 12,000m x 18,000m instead of 24,000m x 36,000m */
+  scale?: 50_000 | 25_000;
 }
+
+/**
+ * Create a map sheet grid from a small, fixed list of sheets (eg the Chatham or offshore islands).
+ *
+ * Sheets are laid out on the same 24,000m x 36,000m 1:50k grid as the mainland {@link MapSheet},
+ * but sheet codes are looked up from `sheets` rather than calculated.
+ *
+ * @throws if `sheets` is empty
+ */
+export function createLookupMapSheet(opts: {
+  /** Human readable name of this map sheet grid, eg "CITM2000" */
+  name: string;
+  /** EPSG code of the CRS this map sheet grid is defined in */
+  crs: number;
+  /** Every sheet in this grid */
+  sheets: LookupSheetDefinition[];
+}): MapSheetLike {
+  const firstSheet = opts.sheets[0];
+  if (firstSheet == null) throw new Error(`Map sheet grid "${opts.name}" must have at least one sheet`);
+
+  const byCode = new Map(opts.sheets.map((s) => [s.code, s]));
+
+  /** Top left point of the whole grid: westernmost x and northernmost y of all sheets */
+  const origin = {
+    x: Math.min(...opts.sheets.map((s) => s.origin.x)),
+    y: Math.max(...opts.sheets.map((s) => s.origin.y)),
+  };
+
+  /** Two letter prefix used to synthesize codes for points outside the known sheets, eg "CI" */
+  const prefix = firstSheet.code.slice(0, 2);
+
+  /** Size of a sheet from its scale: 24,000 x 36,000 at 1:50k, 12,000 x 18,000 at 1:25k */
+  function sizeOf(sheet: LookupSheetDefinition): Size {
+    const scale = sheet.scale ?? MapSheetTileGridSize;
+    return {
+      width: (MapSheet.width * scale) / MapSheetTileGridSize,
+      height: (MapSheet.height * scale) / MapSheetTileGridSize,
+    };
+  }
+
+  const mapSheet: MapSheetLike = {
+    name: opts.name,
+    crs: opts.crs,
+    width: MapSheet.width,
+    height: MapSheet.height,
+    origin,
+    gridSizeMax: MapSheetTileGridSize,
+    gridSizes: GridSizes,
+
+    getMapTileIndex(fileName) {
+      return computeMapTileIndex(fileName, mapSheet);
+    },
+
+    offset(sheetCode) {
+      const sheet = byCode.get(sheetCode.slice(0, 4));
+      if (sheet == null) {
+        throw new Error(
+          `Unknown map sheet "${sheetCode}" for ${opts.name}; known sheets: ${[...byCode.keys()].join(', ')}`,
+        );
+      }
+      // Copy so callers can't mutate the stored origin
+      return { ...sheet.origin };
+    },
+
+    sheetCode(x, y) {
+      // First sheet whose bounds contain the point wins (so overlapping sheets, eg KI01/KI02, use the earlier one).
+      // Left/top edges are inclusive and right/bottom exclusive, same as the mainland grid's Math.floor
+      for (const sheet of opts.sheets) {
+        const size = sizeOf(sheet);
+        if (
+          x >= sheet.origin.x &&
+          x < sheet.origin.x + size.width &&
+          y <= sheet.origin.y &&
+          y > sheet.origin.y - size.height
+        ) {
+          return sheet.code;
+        }
+      }
+      // Not inside any known sheet; synthesize a parseable code for logs from its row/col on a 1:50k grid
+      // from the grid origin. Real codes in these grids are always "<prefix>0X" (fewer than 10 sheets), so the
+      // tens digit is kept in 1-9 here to guarantee this can never be mistaken for a real sheet by
+      // isKnown()/offset() - two different invalid cells can still synthesize the same code, but that's just
+      // log-label ambiguity, not a silent mis-tiling risk.
+      const col = Math.floor((x - origin.x) / MapSheet.width);
+      const row = Math.floor((origin.y - y) / MapSheet.height);
+      return `${prefix}${(Math.abs(row) % 9) + 1}${Math.abs(col) % 10}`;
+    },
+
+    isKnown(sheet) {
+      return byCode.has(sheet.slice(0, 4));
+    },
+
+    /** Size of the given sheet (meters), from its scale: 24,000 x 36,000 at 1:50k, 12,000 x 18,000 at 1:25k */
+    sheetSize(sheetCode) {
+      const sheet = byCode.get(sheetCode.slice(0, 4));
+      if (sheet == null) {
+        throw new Error(
+          `Unknown map sheet "${sheetCode}" for ${opts.name}; known sheets: ${[...byCode.keys()].join(', ')}`,
+        );
+      }
+      return sizeOf(sheet);
+    },
+
+    /**
+     * Codes of every sheet whose bounds overlap `bbox` [minX, minY, maxX, maxY].
+     * Unlike sheetCode this returns all matches, so data in an overlap (eg KI01/KI02) goes to both sheets.
+     * Edges are exclusive, so a bbox that only touches a sheet's edge doesn't count.
+     */
+    sheetsIntersecting(bbox) {
+      const sheets: string[] = [];
+      for (const sheet of opts.sheets) {
+        const size = sizeOf(sheet);
+        const left = sheet.origin.x;
+        const right = sheet.origin.x + size.width;
+        const top = sheet.origin.y;
+        const bottom = sheet.origin.y - size.height;
+        if (bbox[0] < right && bbox[2] > left && bbox[1] < top && bbox[3] > bottom) {
+          sheets.push(sheet.code);
+        }
+      }
+      return sheets;
+    },
+  };
+
+  return mapSheet;
+}
+
+/**
+ * EPSG codes of the offshore island projections, not (yet) in @basemaps/geo's EpsgCode
+ *
+ * @see https://www.linz.govt.nz/guidance/geodetic-system/coordinate-systems-used-new-zealand/projections/new-zealand-offshore-island-projections
+ */
+export const OffshoreEpsg = {
+  /** Auckland Islands TM 2000, also used for the Snares Islands / Tini Heke */
+  AucklandIslands: 3788,
+  /** Campbell Island TM 2000 */
+  CampbellIsland: 3789,
+  /** Antipodes Islands TM 2000, also used for the Bounty Islands */
+  AntipodesIslands: 3790,
+  /** Raoul Island TM 2000, used for the Kermadec Islands */
+  RaoulIsland: 3791,
+} as const;
 
 /**
  * The six Chatham Islands Topo50 mapsheets (EPSG:3793, NZGD2000 / Chatham Islands TM 2000),
@@ -398,81 +551,132 @@ export interface ChathamSheetDefinition {
  * Reference:
  * https://data.linz.govt.nz/layer/50089-nz-chatham-island-linz-map-sheets-topo-150k/
  */
-export const ChathamMapSheetData: ChathamSheetDefinition[] = [
-  { code: 'CI01', row: 0, col: 0, origin: { x: 3_458_000, y: 5_176_000 } }, // Point Somes
-  { code: 'CI02', row: 0, col: 1, origin: { x: 3_482_000, y: 5_176_000 } }, // Cape Young
-  { code: 'CI03', row: 0, col: 2, origin: { x: 3_506_000, y: 5_176_000 } }, // Kaingaroa
-  { code: 'CI04', row: 1, col: 1, origin: { x: 3_482_000, y: 5_140_000 } }, // Waitangi
-  { code: 'CI05', row: 1, col: 2, origin: { x: 3_506_000, y: 5_140_000 } }, // Owenga
-  { code: 'CI06', row: 2, col: 2, origin: { x: 3_506_000, y: 5_104_000 } }, // Pitt Island (Rangiauria)
+export const ChathamMapSheetData: LookupSheetDefinition[] = [
+  { code: 'CI01', origin: { x: 3_458_000, y: 5_176_000 } }, // Point Somes
+  { code: 'CI02', origin: { x: 3_482_000, y: 5_176_000 } }, // Cape Young
+  { code: 'CI03', origin: { x: 3_506_000, y: 5_176_000 } }, // Kaingaroa
+  { code: 'CI04', origin: { x: 3_482_000, y: 5_140_000 } }, // Waitangi
+  { code: 'CI05', origin: { x: 3_506_000, y: 5_140_000 } }, // Owenga
+  { code: 'CI06', origin: { x: 3_506_000, y: 5_104_000 } }, // Pitt Island (Rangiauria)
 ];
 
-const ChathamSheetByCode = new Map(ChathamMapSheetData.map((s) => [s.code, s]));
-const ChathamSheetByRowCol = new Map(ChathamMapSheetData.map((s) => [`${s.row},${s.col}`, s]));
-
-export const ChathamMapSheet = {
-  /** Human readable name of this map sheet grid */
+/** Chatham Islands map sheet grid (EPSG:3793), see {@link ChathamMapSheetData} */
+export const ChathamMapSheet = createLookupMapSheet({
   name: 'CITM2000',
-  /** EPSG code of the CRS this map sheet grid is defined in (NZGD2000 / Chatham Islands TM 2000) */
   crs: EpsgCode.Citm2000,
-  /** Height of Topo 1:50k map sheets (meters), same as the mainland grid */
-  height: MapSheet.height,
-  /** Width of Topo 1:50k map sheets (meters), same as the mainland grid */
-  width: MapSheet.width,
-  /** Top left point of the Chatham Islands map sheet grid, in EPSG:3793 */
-  origin: { x: 3_458_000, y: 5_176_000 },
-  gridSizeMax: MapSheetTileGridSize,
-  gridSizes: GridSizes,
+  sheets: ChathamMapSheetData,
+});
 
-  /** Get the expected origin and map sheet information from a file name */
-  getMapTileIndex(fileName: string): MapTileIndex | null {
-    return computeMapTileIndex(fileName, ChathamMapSheet);
-  },
+/**
+ * The four Auckland Islands Topo50 mapsheets (EPSG:3788, NZGD2000 / Auckland Islands TM 2000),
+ * laid out on the same 24,000m x 36,000m 1:50k grid as the mainland {@link MapSheet},
+ * with a different origin and layout of sheet codes. The following sheet codes are used:
+ *
+ * +------+------+
+ * | AK01 | AK02 |
+ * |      |      |
+ * +------+------+
+ * | AK03 | AK04 |
+ * |      |      |
+ * +------+------+
+ *
+ * EPSG:3788 is shared with the Snares Islands / Tini Heke ({@link SnaresMapSheetData}), so both go into a single grid
+ *
+ * Reference:
+ * https://data.linz.govt.nz/layer/50950-nz-auckland-island-topo-50-map-sheets/
+ */
+export const AucklandIslandsMapSheetData: LookupSheetDefinition[] = [
+  { code: 'AK01', origin: { x: 3_485_000, y: 4_418_000 } }, // Disappointment Island
+  { code: 'AK02', origin: { x: 3_509_000, y: 4_418_000 } }, // Port Ross
+  { code: 'AK03', origin: { x: 3_485_000, y: 4_382_000 } }, // Carnley Harbour
+  { code: 'AK04', origin: { x: 3_509_000, y: 4_382_000 } }, // Cape Bennett
+];
 
-  /**
-   * Get the expected origin for a Chatham Islands sheet code
-   *
-   * @example
-   * ```typescript
-   * ChathamMapSheet.offset("CI06") // { x: 3506000, y: 5104000 }
-   * ```
-   * @throws if the sheet code is not one of the six known Chatham Islands sheets, see {@link ChathamMapSheet.isKnown}
-   */
-  offset(sheetCode: string): Point {
-    const sheet = ChathamSheetByCode.get(sheetCode.slice(0, 4));
-    if (sheet == null) {
-      throw new Error(`Unknown Chatham Islands map sheet "${sheetCode}"; not one of the six known sheets`);
-    }
-    return { ...sheet.origin };
-  },
+/**
+ * The single Snares Islands / Tini Heke Topo25 mapsheet (EPSG:3788, NZGD2000 / Auckland Islands TM 2000),
+ * a 1:25k sheet (12,000m x 18,000m), sharing the Auckland Islands' projection and grid
+ *
+ * Reference:
+ * https://data.linz.govt.nz/layer/50887-nz-snares-island-tini-heke-topo-25-map-sheets/
+ */
+export const SnaresMapSheetData: LookupSheetDefinition[] = [
+  { code: 'SI01', origin: { x: 3_536_000, y: 4_686_000 }, scale: 25_000 }, // Snares Islands
+];
 
-  /**
-   * Calculate the Chatham Islands sheet code from an EPSG:3793 X & Y point
-   *
-   * @warning this does **not** ensure the sheet code is inside the expected range see {@link ChathamMapSheet.isKnown}
-   */
-  sheetCode(x: number, y: number): string {
-    const col = Math.floor((x - ChathamMapSheet.origin.x) / ChathamMapSheet.width);
-    const row = Math.floor((ChathamMapSheet.origin.y - y) / ChathamMapSheet.height);
-    const sheet = ChathamSheetByRowCol.get(`${row},${col}`);
-    if (sheet != null) return sheet.code;
-    // Not one of the six known sheets; synthesize a parseable code for logs. The six real codes
-    // are always "CI0X" (X 1-6), so the tens digit is kept in 1-9 here to guarantee this can
-    // never be mistaken for a real sheet by isKnown()/offset() - two different invalid cells can
-    // still synthesize the same code, but that's just log-label ambiguity, not a silent mis-tiling risk.
-    return `CI${(Math.abs(row) % 9) + 1}${Math.abs(col) % 10}`;
-  },
+/** Auckland Islands and Snares Islands / Tini Heke map sheet grid (EPSG:3788), see {@link AucklandIslandsMapSheetData} and {@link SnaresMapSheetData} */
+export const AucklandIslandsMapSheet = createLookupMapSheet({
+  name: 'AucklandIslandsTM2000',
+  crs: OffshoreEpsg.AucklandIslands,
+  sheets: [...AucklandIslandsMapSheetData, ...SnaresMapSheetData],
+});
 
-  /** Is this one of the six known Chatham Islands map sheets */
-  isKnown(sheet: string): boolean {
-    return ChathamSheetByCode.has(sheet.slice(0, 4));
-  },
-};
+/**
+ * The single Campbell Island / Motu Ihupuku Topo50 mapsheet (EPSG:3789, NZGD2000 / Campbell Island TM 2000),
+ * a standard 24,000m x 36,000m 1:50k sheet.
+ *
+ * Reference:
+ * https://data.linz.govt.nz/layer/50924-nz-campbell-is-motu-ihupuku-topo-50-map-sheets/
+ */
+export const CampbellMapSheetData: LookupSheetDefinition[] = [{ code: 'CM01', origin: { x: 3_497_000, y: 4_195_000 } }];
+
+/** Campbell Island map sheet grid (EPSG:3789), see {@link CampbellMapSheetData} */
+export const CampbellMapSheet = createLookupMapSheet({
+  name: 'CampbellTM2000',
+  crs: OffshoreEpsg.CampbellIsland,
+  sheets: CampbellMapSheetData,
+});
+
+/**
+ * The Antipodes Island and Bounty Islands Topo25 mapsheets (EPSG:3790, NZGD2000 / Antipodes Islands TM 2000),
+ * 1:25k sheets (12,000m x 18,000m), far apart and not aligned to a common grid
+ *
+ * Reference: NZ Antipodes and Bounty Is Topo 25 Map Sheets, https://data.linz.govt.nz/
+ */
+export const AntipodesBountyMapSheetData: LookupSheetDefinition[] = [
+  { code: 'AI01', origin: { x: 3_478_000, y: 4_503_000 }, scale: 25_000 }, // Antipodes Island
+  { code: 'BI01', origin: { x: 3_497_000, y: 4_717_000 }, scale: 25_000 }, // Bounty Islands
+];
+
+/** Antipodes and Bounty Islands map sheet grid (EPSG:3790), see {@link AntipodesBountyMapSheetData} */
+export const AntipodesIslandsMapSheet = createLookupMapSheet({
+  name: 'AntipodesIslandsTM2000',
+  crs: OffshoreEpsg.AntipodesIslands,
+  sheets: AntipodesBountyMapSheetData,
+});
+
+/**
+ * The five Kermadec Islands Topo25 mapsheets (EPSG:3791, NZGD2000 / Raoul Island TM 2000),
+ * 1:25k sheets (12,000m x 18,000m), scattered rather than on a regular grid.
+ *
+ * KI02 (Meyer Islands) overlaps KI01 (Raoul Island) by 4,000m, so KI01 is listed first to take
+ * priority in the overlap. LDS names it "KI02ptKI01" but tile names only use the first 4 characters.
+ *
+ * Reference:
+ * https://data.linz.govt.nz/layer/50899-nz-kermadec-is-topo-25-map-sheets/
+ */
+export const KermadecMapSheetData: LookupSheetDefinition[] = [
+  { code: 'KI01', origin: { x: 3_501_000, y: 6_771_000 }, scale: 25_000 }, // Raoul Island
+  { code: 'KI02', origin: { x: 3_509_000, y: 6_771_000 }, scale: 25_000 }, // Meyer Islands
+  { code: 'KI03', origin: { x: 3_454_000, y: 6_664_000 }, scale: 25_000 }, // Macauley Island
+  { code: 'KI04', origin: { x: 3_442_000, y: 6_628_000 }, scale: 25_000 }, // Curtis Island
+  { code: 'KI05', origin: { x: 3_411_000, y: 6_542_000 }, scale: 25_000 }, // Esperance Rock
+];
+
+/** Kermadec Islands map sheet grid (EPSG:3791), see {@link KermadecMapSheetData} */
+export const RaoulIslandMapSheet = createLookupMapSheet({
+  name: 'RaoulIslandTM2000',
+  crs: OffshoreEpsg.RaoulIsland,
+  sheets: KermadecMapSheetData,
+});
 
 /** Registry of the map sheet grids supported by `tileindex-validate`, keyed by their EPSG code */
 export const MapSheetRegistry: Record<number, MapSheetLike> = {
   [MapSheet.crs]: MapSheet,
   [ChathamMapSheet.crs]: ChathamMapSheet,
+  [AucklandIslandsMapSheet.crs]: AucklandIslandsMapSheet,
+  [CampbellMapSheet.crs]: CampbellMapSheet,
+  [AntipodesIslandsMapSheet.crs]: AntipodesIslandsMapSheet,
+  [RaoulIslandMapSheet.crs]: RaoulIslandMapSheet,
 };
 
 /**
@@ -488,4 +692,16 @@ export function getMapSheet(epsg: number): MapSheetLike {
     );
   }
   return mapSheet;
+}
+
+/**
+ * Register a map sheet grid's projection with @basemaps/geo if it isn't already, eg the offshore island
+ * projections (EPSG:3788-3791) which are bundled with it but not registered by default.
+ *
+ * Only grids in {@link MapSheetRegistry} are loaded, so unknown codes still fail in `Projection.get()`
+ * rather than being fetched from the internet.
+ */
+export async function loadProjection(epsg: number): Promise<void> {
+  if (MapSheetRegistry[epsg] == null) return;
+  await ProjectionLoader.load(epsg);
 }

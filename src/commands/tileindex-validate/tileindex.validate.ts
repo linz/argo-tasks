@@ -18,7 +18,14 @@ import { findBoundingBox, findResolution, isTiff } from '../../utils/geotiff.ts'
 import type { LasHeader } from '../../utils/las.ts';
 import { isPointCloud, readLasHeader } from '../../utils/las.ts';
 import type { GridSize, MapSheetLike } from '../../utils/mapsheet.ts';
-import { getMapSheet, GridSizes, MapSheet, MapSheetRegistry } from '../../utils/mapsheet.ts';
+import {
+  getMapSheet,
+  GridSizes,
+  loadProjection,
+  MapSheet,
+  MapSheetRegistry,
+  MapSheetTileGridSize,
+} from '../../utils/mapsheet.ts';
 import type { CommandArguments } from '../../utils/type.util.ts';
 import { config, forceOutput, registerCli, UrlFolderList, verbose } from '../common.ts';
 import { CommandListArgs } from '../list/list.ts';
@@ -953,6 +960,9 @@ export async function extractLocations(
         // unless the caller explicitly asks to reproject into a different one.
         const resolvedTargetEpsg = targetEpsg ?? sourceEpsg;
         const mapSheet = getMapSheet(resolvedTargetEpsg);
+        // Offshore island projections (eg EPSG:3789) are bundled with @basemaps/geo but not registered until loaded
+        await loadProjection(resolvedTargetEpsg);
+        await loadProjection(sourceEpsg);
         const targetProjection = Projection.get(resolvedTargetEpsg);
         const sourceProjection = Projection.get(sourceEpsg);
 
@@ -1022,18 +1032,29 @@ export function getTileName(x: number, y: number, gridSize: GridSize, mapSheet: 
   }
 
   // Shorter tile names for 1:50k
-  if (gridSize === mapSheet.gridSizeMax) return sheetCode;
+  const sheetSize = mapSheet.sheetSize(sheetCode);
+
+  if (gridSize === mapSheet.gridSizeMax) {
+    if (sheetSize.width !== mapSheet.width) {
+      throw new Error(
+        `Grid size ${gridSize} is a full 1:50k sheet but ${sheetCode} is ${sheetSize.width}m x ${sheetSize.height}m; use 5000, 1000 or 500`,
+      );
+    }
+    return sheetCode;
+  }
 
   const tilesPerMapSheet = Math.floor(mapSheet.gridSizeMax / gridSize);
   const tileWidth = Math.floor(mapSheet.width / tilesPerMapSheet);
   const tileHeight = Math.floor(mapSheet.height / tilesPerMapSheet);
 
+  if (sheetSize.width % tileWidth !== 0 || sheetSize.height % tileHeight !== 0) {
+    throw new Error(
+      `Grid size ${gridSize} does not divide map sheet ${sheetCode} (${sheetSize.width}m x ${sheetSize.height}m) evenly; use 5000, 1000 or 500`,
+    );
+  }
   const nbDigits = gridSize === 500 ? 3 : 2;
 
-  const offsetX = Math.floor((x - mapSheet.origin.x) / mapSheet.width);
-  const offsetY = Math.floor((mapSheet.origin.y - y) / mapSheet.height);
-  const maxY = mapSheet.origin.y - offsetY * mapSheet.height;
-  const minX = mapSheet.origin.x + offsetX * mapSheet.width;
+  const { x: minX, y: maxY } = mapSheet.offset(sheetCode);
   const tileX = Math.round(Math.floor((x - minX) / tileWidth + 1));
   const tileY = Math.round(Math.floor((maxY - y) / tileHeight + 1));
   const tileId = `${`${tileY}`.padStart(nbDigits, '0')}${`${tileX}`.padStart(nbDigits, '0')}`;
@@ -1068,7 +1089,137 @@ export async function validateTiffDataType(tiff: Tiff, allowedDataTypes: Set<str
 }
 
 /**
- * Get the list of map sheets / tiles that intersect with the given bounding box.
+ * Is any part of `bbox` (wider and taller than `minMeters`) outside every one of `sheets`?
+ *
+ * Splits `bbox` into cells along every sheet edge that crosses it, then checks each cell's centre,
+ * so it works when sheets overlap (eg KI01/KI02) or sit side by side (eg CI01/CI02).
+ */
+export function isPartlyOutside(bbox: BBox, sheets: BBox[], minMeters = 0.15): boolean {
+  const edges = (lo: number, hi: number, values: number[]): number[] =>
+    [...new Set([lo, hi, ...values.filter((v) => v > lo && v < hi)])].sort((a, b) => a - b);
+  const xs = edges(
+    bbox[0],
+    bbox[2],
+    sheets.flatMap((s) => [s[0], s[2]]),
+  );
+  const ys = edges(
+    bbox[1],
+    bbox[3],
+    sheets.flatMap((s) => [s[1], s[3]]),
+  );
+
+  for (let i = 0; i < xs.length - 1; i++) {
+    const x0 = xs[i]!;
+    const x1 = xs[i + 1]!;
+    if (x1 - x0 < minMeters) continue;
+    for (let j = 0; j < ys.length - 1; j++) {
+      const y0 = ys[j]!;
+      const y1 = ys[j + 1]!;
+      if (y1 - y0 < minMeters) continue;
+      const cx = (x0 + x1) / 2;
+      const cy = (y0 + y1) / 2;
+      if (!sheets.some((s) => cx > s[0] && cx < s[2] && cy > s[1] && cy < s[3])) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Covering for lookup grids (eg the offshore islands), whose sheets can overlap and aren't on a regular grid.
+ *
+ * For every sheet the bbox touches, lists that sheet's own tiles named with that sheet's code, so data in an
+ * overlap (eg KI01/KI02) goes to both sheets' tiles and a tile is never renamed as an overlapping sheet's tile.
+ */
+// FIXME: getLookupCovering, getCovering and getTileName each re-calculate tile size, grid size checks and
+// tile name formatting. Move these into shared helpers when aligning the mainland with the lookup grid logic
+function getLookupCovering(
+  bbox: BBox,
+  gridSize: GridSize,
+  mapSheet: MapSheetLike,
+  minIntersectionMeters = 0.15,
+): string[] {
+  const names: string[] = [];
+
+  // Tile size only depends on gridSize, eg 1:5k tiles are always 2,400m x 3,600m
+  const tilesPerMapSheet = Math.floor(mapSheet.gridSizeMax / gridSize);
+  const tileWidth = Math.floor(mapSheet.width / tilesPerMapSheet);
+  const tileHeight = Math.floor(mapSheet.height / tilesPerMapSheet);
+
+  // Row/col are 3 digits at 1:500, 2 digits otherwise
+  const pad = (n: number): string => String(n).padStart(gridSize === 500 ? 3 : 2, '0');
+
+  const sheetCodes = mapSheet.sheetsIntersecting?.(bbox) ?? [];
+  if (sheetCodes.length === 0) {
+    throw new Error(`box ${bbox.join(', ')} is outside the ${mapSheet.name} map sheets`);
+  }
+  const sheetBoxes = sheetCodes.map((code): BBox => {
+    const { x, y } = mapSheet.offset(code);
+    const { width, height } = mapSheet.sheetSize(code);
+    return [x, y - height, x + width, y];
+  });
+  if (isPartlyOutside(bbox, sheetBoxes, minIntersectionMeters)) {
+    // Only the parts inside a known sheet are tiled, the rest of the data is dropped
+    logger.warn(
+      { bbox, sheetCodes, mapSheet: mapSheet.name },
+      `Box ${bbox.join(', ')} is partly outside the ${mapSheet.name} map sheets; data outside them will not be tiled`,
+    );
+  }
+  for (const sheetCode of sheetCodes) {
+    const origin = mapSheet.offset(sheetCode);
+    const size = mapSheet.sheetSize(sheetCode);
+
+    // At 1:50k the "tile" is the whole sheet, so the name is just the sheet code
+    if (gridSize === MapSheetTileGridSize) {
+      if (size.width !== mapSheet.width) {
+        throw new Error(
+          `Grid size ${gridSize} is a full 1:50k sheet but ${sheetCode} is ${size.width}m x ${size.height}m; use 5000, 1000 or 500`,
+        );
+      }
+      names.push(sheetCode);
+      continue;
+    }
+
+    // A 1:25k sheet can't be cut evenly at every grid size (eg 12,000 / 4,800 = 2.5)
+    if (size.width % tileWidth !== 0 || size.height % tileHeight !== 0) {
+      throw new Error(
+        `Grid size ${gridSize} does not divide map sheet ${sheetCode} (${size.width}m x ${size.height}m) evenly; use 5000, 1000 or 500`,
+      );
+    }
+
+    // Clip the bbox to this sheet. origin is the sheet's top left, and y gets smaller going down
+    const left = Math.max(bbox[0], origin.x);
+    const bottom = Math.max(bbox[1], origin.y - size.height);
+    const right = Math.min(bbox[2], origin.x + size.width);
+    const top = Math.min(bbox[3], origin.y);
+
+    // Tiles covered, 0 based: columns from the sheet's left edge, rows down from its top edge
+    const firstCol = Math.floor((left - origin.x) / tileWidth);
+    const lastCol = Math.ceil((right - origin.x) / tileWidth) - 1;
+    const firstRow = Math.floor((origin.y - top) / tileHeight);
+    const lastRow = Math.ceil((origin.y - bottom) / tileHeight) - 1;
+
+    for (let row = firstRow; row <= lastRow; row++) {
+      for (let col = firstCol; col <= lastCol; col++) {
+        const tileLeft = origin.x + col * tileWidth;
+        const tileTop = origin.y - row * tileHeight;
+
+        // How much of the clipped bbox is inside this tile; skip tiles it only grazes
+        const overlapX = Math.min(right, tileLeft + tileWidth) - Math.max(left, tileLeft);
+        const overlapY = Math.min(top, tileTop) - Math.max(bottom, tileTop - tileHeight);
+        if (overlapX < minIntersectionMeters || overlapY < minIntersectionMeters) {
+          continue;
+        }
+
+        names.push(`${sheetCode}_${gridSize}_${pad(row + 1)}${pad(col + 1)}`);
+      }
+    }
+  }
+
+  return names.sort();
+}
+
+/**
+ * Get the lists of map sheets / tiles that intersect with the given bounding box.
  *
  * @param bbox Bounding box of the area of interest (in `mapSheet`'s CRS) to get the map sheets for (e.g. TIFF area).
  * @param gridSize Grid size of the map sheets / tiles to get.
@@ -1076,6 +1227,10 @@ export async function validateTiffDataType(tiff: Tiff, allowedDataTypes: Set<str
  * @param minIntersectionMeters Minimum intersection area in meters (width or height) to include the map sheet.
  */
 function getCovering(bbox: BBox, gridSize: GridSize, mapSheet: MapSheetLike, minIntersectionMeters = 0.15): string[] {
+  if (mapSheet.sheetsIntersecting != null) {
+    return getLookupCovering(bbox, gridSize, mapSheet, minIntersectionMeters);
+  }
+
   const SurroundingTiles = [
     { x: 1, y: 0 },
     { x: 0, y: -1 },

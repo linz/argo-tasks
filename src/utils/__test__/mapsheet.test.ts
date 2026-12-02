@@ -2,7 +2,23 @@ import assert from 'node:assert';
 import { describe, it } from 'node:test';
 
 import type { MapTileIndex } from '../mapsheet.ts';
-import { ChathamMapSheet, ChathamMapSheetData, getMapSheet, MapSheet, SheetRanges } from '../mapsheet.ts';
+import {
+  AntipodesBountyMapSheetData,
+  AntipodesIslandsMapSheet,
+  AucklandIslandsMapSheet,
+  AucklandIslandsMapSheetData,
+  CampbellMapSheet,
+  CampbellMapSheetData,
+  ChathamMapSheet,
+  ChathamMapSheetData,
+  createLookupMapSheet,
+  getMapSheet,
+  KermadecMapSheetData,
+  MapSheet,
+  RaoulIslandMapSheet,
+  SheetRanges,
+  SnaresMapSheetData,
+} from '../mapsheet.ts';
 import { MapSheetData } from './mapsheet.data.ts';
 
 describe('MapSheets', () => {
@@ -138,19 +154,6 @@ describe('ChathamMapSheet', () => {
     });
   });
 
-  it('should calculate offsets for all six known sheets', () => {
-    for (const ms of ChathamMapSheetData) {
-      assert.deepEqual(ChathamMapSheet.offset(ms.code), ms.origin);
-      assert.equal(ChathamMapSheet.isKnown(ms.code), true);
-    }
-  });
-
-  it('should round trip all six known sheets', () => {
-    for (const ms of ChathamMapSheetData) {
-      assert.equal(ChathamMapSheet.sheetCode(ms.origin.x, ms.origin.y), ms.code);
-    }
-  });
-
   it('should not know invalid or out-of-range sheets', () => {
     assert.equal(ChathamMapSheet.isKnown('CI99'), false);
     assert.equal(ChathamMapSheet.isKnown('CI00'), false); // no associated sheet
@@ -158,22 +161,26 @@ describe('ChathamMapSheet', () => {
   });
 
   it('should throw for the offset of an invalid or out-of-range sheet', () => {
-    assert.throws(() => ChathamMapSheet.offset('CI99'), /Unknown Chatham Islands map sheet "CI99"/);
-    assert.throws(() => ChathamMapSheet.offset('CI00'), /Unknown Chatham Islands map sheet "CI00"/);
-    assert.throws(() => ChathamMapSheet.offset('AS21'), /Unknown Chatham Islands map sheet "AS21"/);
+    assert.throws(() => ChathamMapSheet.offset('CI99'), /Unknown map sheet "CI99" for CITM2000/);
+    assert.throws(() => ChathamMapSheet.offset('CI00'), /Unknown map sheet "CI00" for CITM2000/);
+    assert.throws(() => ChathamMapSheet.offset('AS21'), /Unknown map sheet "AS21" for CITM2000/);
   });
 
   it('should never synthesize a fake code that collides with one of the six real sheets', () => {
-    // Real codes are always "CI0X" (X 1-6); a cell far outside the archipelago's row/col range
-    // must not synthesize one of those, or it would be silently treated as a real, known sheet.
-    const knownRowCols = new Set(ChathamMapSheetData.map((s) => `${s.row},${s.col}`));
+    // Real codes are always "CI0X" (X 1-6); a point outside every real sheet must not synthesize one of
+    // those, or it would be silently treated as a real, known sheet. So any "known" code returned must
+    // actually contain the point it was calculated from.
     for (let row = -20; row <= 20; row++) {
       for (let col = -20; col <= 20; col++) {
-        if (knownRowCols.has(`${row},${col}`)) continue;
         const x = ChathamMapSheet.origin.x + col * ChathamMapSheet.width;
         const y = ChathamMapSheet.origin.y - row * ChathamMapSheet.height;
         const code = ChathamMapSheet.sheetCode(x, y);
-        assert.equal(ChathamMapSheet.isKnown(code), false, `${code} from row=${row},col=${col} must not be "known"`);
+        if (!ChathamMapSheet.isKnown(code)) continue;
+
+        const o = ChathamMapSheet.offset(code);
+        const s = ChathamMapSheet.sheetSize(code);
+        const inside = x >= o.x && x < o.x + s.width && y <= o.y && y > o.y - s.height;
+        assert.ok(inside, `${code} from row=${row},col=${col} is "known" but doesn't contain the point`);
       }
     }
   });
@@ -186,10 +193,177 @@ describe('ChathamMapSheet', () => {
   });
 });
 
+describe('createLookupMapSheet', () => {
+  // A made-up grid (not a real place) laid out as:
+  //   +------+------+
+  //   | XX01 |      |
+  //   +------+------+
+  //   | XX02 | XX03 |
+  //   +------+------+
+  // Note XX01 is NOT the westernmost/northernmost corner for both axes on its own
+  const sheets = [
+    { code: 'XX01', row: 0, col: 0, origin: { x: 1_000_000, y: 2_000_000 } },
+    { code: 'XX02', row: 1, col: 0, origin: { x: 1_000_000, y: 1_964_000 } },
+    { code: 'XX03', row: 1, col: 1, origin: { x: 1_024_000, y: 1_964_000 } },
+  ];
+  const grid = createLookupMapSheet({ name: 'TestGrid', crs: 1234, sheets });
+
+  it('should use the name and crs it was given', () => {
+    assert.equal(grid.name, 'TestGrid');
+    assert.equal(grid.crs, 1234);
+  });
+
+  it('should derive the grid origin from the westernmost and northernmost sheets', () => {
+    assert.deepEqual(grid.origin, { x: 1_000_000, y: 2_000_000 });
+  });
+
+  it('should calculate offsets and round trip every sheet', () => {
+    for (const s of sheets) {
+      assert.deepEqual(grid.offset(s.code), s.origin);
+      assert.equal(grid.isKnown(s.code), true);
+      assert.equal(grid.sheetCode(s.origin.x, s.origin.y), s.code);
+    }
+  });
+
+  it('should find the sheet for a point in the middle of it', () => {
+    assert.equal(grid.sheetCode(1_030_000, 1_950_000), 'XX03');
+  });
+
+  it('should return a copy of the origin, not the stored object', () => {
+    const origin = grid.offset('XX01');
+    origin.x = 0;
+    assert.deepEqual(grid.offset('XX01'), { x: 1_000_000, y: 2_000_000 });
+  });
+
+  it('should not know the empty cell and synthesize an unknown code for it', () => {
+    // row 0, col 1 has no sheet
+    const code = grid.sheetCode(1_030_000, 1_990_000);
+    assert.equal(code.slice(0, 2), 'XX');
+    assert.equal(grid.isKnown(code), false);
+  });
+
+  it('should throw for unknown sheet codes, listing the known ones', () => {
+    assert.throws(() => grid.offset('XX99'), /Unknown map sheet "XX99" for TestGrid; known sheets: XX01, XX02, XX03/);
+  });
+
+  it('should throw when given no sheets', () => {
+    assert.throws(() => createLookupMapSheet({ name: 'Empty', crs: 1234, sheets: [] }), /must have at least one sheet/);
+  });
+
+  it('should give 1:25k sheets their real size for whole-sheet file names', () => {
+    const scattered = createLookupMapSheet({
+      name: 'Scattered',
+      crs: 1234,
+      sheets: [{ code: 'YY02', origin: { x: 1_051_000, y: 2_268_000 }, scale: 25_000 }],
+    });
+    assert.deepEqual(scattered.getMapTileIndex('YY02.tiff')?.bbox, [1_051_000, 2_250_000, 1_063_000, 2_268_000]);
+  });
+});
+
+describe('lookup grids', () => {
+  // Expected whole-sheet extent of each grid's first sheet, sourced from its LDS map sheet layer
+  const grids = [
+    {
+      grid: CampbellMapSheet,
+      data: CampbellMapSheetData,
+      epsg: 3789,
+      // nz-campbell-is-motu-ihupuku-topo-50-map-sheets.shp
+      first: { code: 'CM01', bbox: [3_497_000, 4_159_000, 3_521_000, 4_195_000] },
+    },
+    {
+      grid: AucklandIslandsMapSheet,
+      data: AucklandIslandsMapSheetData,
+      epsg: 3788,
+      // nz-auckland-is-topo-50-map-sheets.shp
+      first: { code: 'AK01', bbox: [3_485_000, 4_382_000, 3_509_000, 4_418_000] },
+    },
+    {
+      grid: AucklandIslandsMapSheet,
+      data: SnaresMapSheetData,
+      epsg: 3788,
+      // nz-snares-island-tini-heke-topo-25-map-sheets.shp
+      first: { code: 'SI01', bbox: [3_536_000, 4_668_000, 3_548_000, 4_686_000] },
+    },
+    {
+      grid: AntipodesIslandsMapSheet,
+      data: AntipodesBountyMapSheetData,
+      epsg: 3790,
+      // nz-antipodes-and-bounty-is-topo-25-map-sheets.shp
+      first: { code: 'AI01', bbox: [3_478_000, 4_485_000, 3_490_000, 4_503_000] },
+    },
+    {
+      grid: RaoulIslandMapSheet,
+      data: KermadecMapSheetData,
+      epsg: 3791,
+      // nz-kermadec-is-topo-25-map-sheets.shp
+      first: { code: 'KI01', bbox: [3_501_000, 6_753_000, 3_513_000, 6_771_000] },
+    },
+    {
+      grid: ChathamMapSheet,
+      data: ChathamMapSheetData,
+      epsg: 3793,
+      // nz-chatham-island-linz-map-sheets-topo-150k.shp
+      first: { code: 'CI01', bbox: [3_458_000, 5_140_000, 3_482_000, 5_176_000] },
+    },
+  ];
+
+  for (const { grid, data, epsg, first } of grids) {
+    describe(`${grid.name} ${first.code}`, () => {
+      it('should be registered for its EPSG code', () => {
+        assert.equal(getMapSheet(epsg), grid);
+      });
+
+      it('should match the LDS extent for its first sheet', () => {
+        assert.deepEqual(grid.getMapTileIndex(`${first.code}.tiff`)?.bbox, first.bbox);
+      });
+
+      it('should round trip every sheet', () => {
+        for (const ms of data) {
+          const size = grid.sheetSize(ms.code);
+          const centreX = ms.origin.x + size.width / 2;
+          const centreY = ms.origin.y - size.height / 2;
+          assert.equal(grid.sheetCode(centreX, centreY), ms.code);
+        }
+      });
+    });
+  }
+});
+
+describe('KI01/KI02 overlap', () => {
+  // KI01 is x 3,501,000-3,513,000 and KI02 is x 3,509,000-3,521,000, both y 6,753,000-6,771,000
+  const y0 = 6_760_000;
+  const y1 = 6_762_000;
+
+  it('should prefer KI01 for a single point where it overlaps KI02', () => {
+    assert.equal(RaoulIslandMapSheet.sheetCode(3_510_000, 6_760_000), 'KI01'); // in the 4km shared strip
+    assert.equal(RaoulIslandMapSheet.sheetCode(3_515_000, 6_760_000), 'KI02'); // past KI01's right edge
+  });
+
+  describe('sheetsIntersecting', () => {
+    const cases: { name: string; x: [number, number]; expected: string[] }[] = [
+      { name: 'both sheets for a bbox in the overlap', x: [3_511_500, 3_512_500], expected: ['KI01', 'KI02'] },
+      { name: 'only KI02 for a bbox past KI01s right edge', x: [3_513_500, 3_514_500], expected: ['KI02'] },
+      { name: 'only KI01 for a bbox before KI02s left edge', x: [3_502_000, 3_503_000], expected: ['KI01'] },
+      { name: 'no sheets for a bbox outside every sheet', x: [3_600_000, 3_601_000], expected: [] },
+      { name: 'no sheets for a bbox only touching KI02s right edge', x: [3_521_000, 3_522_000], expected: [] },
+    ];
+
+    for (const c of cases) {
+      it(`should return ${c.name}`, () => {
+        const bbox: [number, number, number, number] = [c.x[0], y0, c.x[1], y1];
+        assert.deepEqual(RaoulIslandMapSheet.sheetsIntersecting?.(bbox), c.expected);
+      });
+    }
+  });
+
+  it('should not exist on the mainland grid, so getCovering keeps its flood fill there', () => {
+    assert.equal('sheetsIntersecting' in MapSheet, false);
+  });
+});
+
 describe('getMapSheet', () => {
-  it('should resolve the mainland and Chatham Islands grids by EPSG code', () => {
+  it('should resolve the mainland grid by EPSG code', () => {
     assert.equal(getMapSheet(2193), MapSheet);
-    assert.equal(getMapSheet(3793), ChathamMapSheet);
   });
 
   it('should throw for an unsupported target EPSG', () => {
