@@ -132,7 +132,7 @@ describe('getTileName', () => {
     });
 
     it('should throw for a point outside every sheet', () => {
-      assert.throws(() => getTileName(1_200_000, 2_000_000, 5000, grid), /outside the TestGrid map sheets/);
+      assert.throws(() => getTileName(1_200_000, 2_000_000, 5000, grid), /Unknown map sheet "YY18" for TestGrid/);
     });
 
     it('should still allow every grid size on a 1:50k sheet in the same grid', () => {

@@ -1025,10 +1025,6 @@ export function getSize(extent: BBox): Size {
 export function getTileName(x: number, y: number, gridSize: GridSize, mapSheet: MapSheetLike = MapSheet): string {
   const sheetCode = mapSheet.sheetCode(x, y);
   if (!mapSheet.isKnown(sheetCode)) {
-    // Lookup grids (eg Chatham, offshore islands) only know the size and origin of their listed sheets
-    if (mapSheet.sheetsIntersecting != null) {
-      throw new Error(`Coordinates (${x}, ${y}) are outside the ${mapSheet.name} map sheets`);
-    }
     logger.info(
       { sheetCode, x, y, gridSize },
       `Map sheet (${sheetCode}) at coordinates (${x}, ${y}) is outside the known range.`,
