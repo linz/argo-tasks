@@ -9,6 +9,7 @@ import { CliInfo } from '../../cli.info.ts';
 import { logger } from '../../log.ts';
 import { ConcurrentQueue } from '../../utils/concurrent.queue.ts';
 import { DEFAULT_FORMAT } from '../../utils/config.ts';
+import { getPacificAucklandYearMonthDay } from '../../utils/date.ts';
 import { protocolAwareString } from '../../utils/filelist.ts';
 import type { GithubFiles } from '../../utils/github.ts';
 import { GithubApi } from '../../utils/github.ts';
@@ -256,7 +257,7 @@ function getAncillaryCategory(gsd: number | undefined): Category {
  * Get the Basemaps import config of a STAC Collection.
  * 'combined' (aerial map) if the layer is in the aerial map,
  * or if the collection is completed, non-event rural or urban aerial photos
- * captured up to {@link AerialMapMaxAgeYears} calendar years before `now`, else 'individual'.
+ * captured up to {@link AerialMapMaxAgeYears} NZ calendar years before `now`, else 'individual'.
  *
  * @param collection STAC Collection
  * @param inAerialMap whether the collection already has a layer in the aerial map
@@ -273,7 +274,12 @@ export function getBasemapsIndividual(
   if (!AerialMapCategories.has(collection['linz:geospatial_category'])) return 'individual';
   const end = collection.extent.temporal.interval[0]?.[1];
   if (end == null) return 'individual';
-  return new Date(end).getUTCFullYear() < now.getUTCFullYear() - AerialMapMaxAgeYears ? 'individual' : 'combined';
+  return getNzYear(end) < getNzYear(now.toISOString()) - AerialMapMaxAgeYears ? 'individual' : 'combined';
+}
+
+/** Calendar year in Pacific/Auckland, as STAC dates are stored as NZ midnight in UTC */
+function getNzYear(dateTime: string): number {
+  return Number(getPacificAucklandYearMonthDay(dateTime)?.slice(0, 4));
 }
 
 /**

@@ -90,12 +90,12 @@ describe('getBasemapsIndividual', () => {
     },
     {
       name: 'a capture end 2 calendar years before the import year',
-      collection: captureEnd('2024-12-31T11:00:00Z'),
+      collection: captureEnd('2024-12-30T11:00:00Z'),
       expected: 'combined',
     },
     {
       name: 'a capture end 3 calendar years before the import year',
-      collection: captureEnd('2023-12-31T10:59:59Z'),
+      collection: captureEnd('2023-12-30T11:00:00Z'),
       expected: 'individual',
     },
     { name: 'no capture end', collection: captureEnd(null), expected: 'individual' },
