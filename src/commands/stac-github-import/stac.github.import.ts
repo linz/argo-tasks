@@ -1,3 +1,5 @@
+import type { ConfigTileSetRaster } from '@basemaps/config';
+import { standardizeLayerName } from '@basemaps/config';
 import { fsa } from '@chunkd/fs';
 import { command, oneOf, option, string } from 'cmd-ts';
 import path from 'path';
@@ -7,13 +9,43 @@ import { CliInfo } from '../../cli.info.ts';
 import { logger } from '../../log.ts';
 import { ConcurrentQueue } from '../../utils/concurrent.queue.ts';
 import { DEFAULT_FORMAT } from '../../utils/config.ts';
+import { getPacificAucklandYearMonthDay } from '../../utils/date.ts';
 import { protocolAwareString } from '../../utils/filelist.ts';
 import type { GithubFiles } from '../../utils/github.ts';
 import { GithubApi } from '../../utils/github.ts';
+import type { GeospatialDataCategory, StacCollectionLinz } from '../../utils/metadata.ts';
+import { GeospatialDataCategories } from '../../utils/metadata.ts';
+import type { Category } from '../basemaps-github/make.cog.github.ts';
+import { Categories } from '../basemaps-github/make.cog.github.ts';
 import { config, registerCli, Url, verbose } from '../common.ts';
 import { prettyPrint } from '../pretty-print/pretty.print.ts';
 
 const imageryRepo = 'linz/imagery';
+
+/** Basemaps aerial map tile set config */
+const DefaultAerialMap = 'https://raw.githubusercontent.com/linz/basemaps-config/master/config/tileset/aerial.json';
+
+const BasemapsCategories: Partial<Record<GeospatialDataCategory, Category>> = {
+  [GeospatialDataCategories.RuralAerialPhotos]: 'Rural Aerial Photos',
+  [GeospatialDataCategories.UrbanAerialPhotos]: 'Urban Aerial Photos',
+  [GeospatialDataCategories.ScannedAerialPhotos]: 'Scanned Aerial Imagery',
+  [GeospatialDataCategories.SatelliteImagery]: 'Satellite Imagery',
+  [GeospatialDataCategories.Dem]: 'Elevation',
+  [GeospatialDataCategories.Dsm]: 'Elevation',
+};
+
+/** Max GSD in metres of ancillary aerial photos imported as 'Urban Aerial Photos' */
+const AncillaryUrbanMaxGsd = 0.1;
+
+const AerialMapCategories: ReadonlySet<GeospatialDataCategory> = new Set([
+  GeospatialDataCategories.RuralAerialPhotos,
+  GeospatialDataCategories.UrbanAerialPhotos,
+]);
+
+/** Max calendar years between capture end and import for a new aerial map layer */
+const AerialMapMaxAgeYears = 2;
+
+export type BasemapsIndividual = 'individual' | 'combined';
 
 /**
  * Repositories that a STAC collection may be imported into
@@ -60,6 +92,28 @@ export const commandStacGithubImport = command({
       defaultValue: () => '',
       defaultValueIsSerializable: true,
     }),
+    basemapsCategory: option({
+      type: oneOf(['', 'auto', ...Categories]),
+      long: 'basemaps-category',
+      description: `Basemaps import category for the parameters file, "auto" from the collection (${imageryRepo} only), empty for no Basemaps import`,
+      defaultValue: () => '' as const,
+      defaultValueIsSerializable: true,
+    }),
+    basemapsIndividual: option({
+      type: oneOf(['auto', 'individual', 'combined']),
+      long: 'basemaps-individual',
+      description:
+        'Basemaps import as a standalone layer (individual) or into the aerial map (combined), "auto" from the collection and aerial map',
+      defaultValue: () => 'auto' as const,
+      defaultValueIsSerializable: true,
+    }),
+    basemapsAerial: option({
+      type: Url,
+      long: 'basemaps-aerial',
+      description: 'Basemaps aerial map tile set config for "auto" --basemaps-individual',
+      defaultValue: () => fsa.toUrl(DefaultAerialMap),
+      defaultValueIsSerializable: true,
+    }),
   },
 
   async handler(args) {
@@ -90,7 +144,7 @@ export const commandStacGithubImport = command({
     const targetCollection = new URL('collection.json', args.target);
     const targetCollectionPath = path.join('stac', targetCollection.pathname);
 
-    const collection = await fsa.readJson<st.StacCollection>(sourceCollection);
+    const collection = await fsa.readJson<st.StacCollection & StacCollectionLinz>(sourceCollection);
 
     const rootLink = collection.links.find((f) => f.rel === 'root');
     if (rootLink) {
@@ -117,6 +171,10 @@ export const commandStacGithubImport = command({
     }
     const collectionFileContent = await prettyPrint(JSON.stringify(collection), DEFAULT_FORMAT);
     const collectionFile = { path: targetCollectionPath, content: collectionFileContent };
+    const basemaps = await getBasemapsParameters(collection, args);
+    if (basemaps) {
+      prBody.push(`**Basemaps import:** ${basemaps.basemaps_category}, ${basemaps.basemaps_individual}`);
+    }
     const parametersFileContent = {
       source: args.source,
       target: args.target,
@@ -124,6 +182,7 @@ export const commandStacGithubImport = command({
       copy_option: args.copyOption,
       region: collection['linz:region'],
       flatten: 'false',
+      ...basemaps,
     };
     const parametersFile = {
       path: `publish-odr-parameters/${collection.id}-${Date.now()}.yaml`,
@@ -144,6 +203,102 @@ export const commandStacGithubImport = command({
     }
   },
 });
+
+/**
+ * Basemaps import parameters for the parameters file, "auto" resolved from the collection
+ *
+ * @returns `undefined` for no Basemaps import
+ */
+async function getBasemapsParameters(
+  collection: st.StacCollection & StacCollectionLinz,
+  args: {
+    repoName: string;
+    basemapsCategory: '' | 'auto' | Category;
+    basemapsIndividual: 'auto' | BasemapsIndividual;
+    basemapsAerial: URL;
+  },
+): Promise<{ basemaps_category: Category; basemaps_individual: BasemapsIndividual } | undefined> {
+  if (args.basemapsCategory === '') return undefined;
+  if (args.basemapsCategory === 'auto' && args.repoName !== imageryRepo) return undefined;
+  const category = args.basemapsCategory === 'auto' ? getBasemapsCategory(collection) : args.basemapsCategory;
+  if (category == null) return undefined;
+  const individual =
+    args.basemapsIndividual === 'auto'
+      ? getBasemapsIndividual(collection, await isInAerialMap(collection, args.basemapsAerial))
+      : args.basemapsIndividual;
+  return { basemaps_category: category, basemaps_individual: individual };
+}
+
+/**
+ * Get the Basemaps import category of a STAC Collection.
+ * Imagery with a `linz:event_name` is 'Event'.
+ * Ancillary aerial photos are 'Urban Aerial Photos' up to {@link AncillaryUrbanMaxGsd}, else 'Rural Aerial Photos'.
+ *
+ * @param collection STAC Collection
+ * @returns Basemaps category, `undefined` if the geospatial category has none
+ */
+export function getBasemapsCategory(collection: StacCollectionLinz): Category | undefined {
+  const geospatialCategory = collection['linz:geospatial_category'];
+  const category =
+    geospatialCategory === GeospatialDataCategories.AncillaryAerialPhotos
+      ? getAncillaryCategory(collection.gsd)
+      : BasemapsCategories[geospatialCategory];
+  if (category == null) return undefined;
+  if (category !== 'Elevation' && collection['linz:event_name']) return 'Event';
+  return category;
+}
+
+function getAncillaryCategory(gsd: number | undefined): Category {
+  if (gsd != null && gsd <= AncillaryUrbanMaxGsd) return 'Urban Aerial Photos';
+  return 'Rural Aerial Photos';
+}
+
+/**
+ * Get the Basemaps import config of a STAC Collection.
+ * 'combined' (aerial map) if the layer is in the aerial map,
+ * or if the collection is completed, non-event rural or urban aerial photos
+ * captured up to {@link AerialMapMaxAgeYears} NZ calendar years before `now`, else 'individual'.
+ *
+ * @param collection STAC Collection
+ * @param inAerialMap whether the collection already has a layer in the aerial map
+ * @param now import date
+ */
+export function getBasemapsIndividual(
+  collection: st.StacCollection & StacCollectionLinz,
+  inAerialMap: boolean,
+  now: Date = new Date(),
+): BasemapsIndividual {
+  if (inAerialMap) return 'combined';
+  if (collection['linz:lifecycle'] !== 'completed') return 'individual';
+  if (collection['linz:event_name']) return 'individual';
+  if (!AerialMapCategories.has(collection['linz:geospatial_category'])) return 'individual';
+  const end = collection.extent.temporal.interval[0]?.[1];
+  if (end == null) return 'individual';
+  return getNzYear(end) < getNzYear(now.toISOString()) - AerialMapMaxAgeYears ? 'individual' : 'combined';
+}
+
+/** Calendar year in Pacific/Auckland, as STAC dates are stored as NZ midnight in UTC */
+function getNzYear(dateTime: string): number {
+  return Number(getPacificAucklandYearMonthDay(dateTime)?.slice(0, 4));
+}
+
+/**
+ * Check if the Basemaps aerial map has a layer named after the collection's `linz:slug`; false if the config can't be read.
+ *
+ * @param collection STAC Collection
+ * @param aerialMap Basemaps aerial map tile set config location
+ */
+export async function isInAerialMap(collection: StacCollectionLinz, aerialMap: URL): Promise<boolean> {
+  let tileSet: Partial<ConfigTileSetRaster>;
+  try {
+    tileSet = await fsa.readJson<Partial<ConfigTileSetRaster>>(aerialMap);
+  } catch (err) {
+    logger.warn({ aerialMap: protocolAwareString(aerialMap), err }, 'StacGithubImport:AerialMapReadFailed');
+    return false;
+  }
+  const name = standardizeLayerName(collection['linz:slug']);
+  return tileSet.layers?.some((l) => l.name === name) ?? false;
+}
 
 /** All other rel's are set between "root" and "item" */
 const RelPriorityDefault = 50;

@@ -5,12 +5,14 @@ import { afterEach, before, beforeEach, describe, it } from 'node:test';
 
 import type { GithubFiles } from '../../../utils/github.ts';
 import { GithubApi } from '../../../utils/github.ts';
+import type { Category } from '../../basemaps-github/make.cog.github.ts';
 import { commandStacGithubImport } from '../stac.github.import.ts';
 
 const memory = new FsMemory();
 const target = 's3://nz-flood-map/new-zealand/flood-depth/present-day_1pct/2193/';
 const folder = 'stac/new-zealand/flood-depth/present-day_1pct/2193';
 const configUrl = 'https://basemaps.linz.govt.nz/?config=any';
+const aerialMap = fsa.toUrl('memory://basemaps/aerial.json');
 
 before(() => {
   fsa.register('memory://', memory);
@@ -33,11 +35,18 @@ describe('commandStacGithubImport', () => {
   async function importCollection(
     t: TestContext,
     repoName: string,
-    options: { items?: string[]; existing?: string[]; preview?: boolean } = {},
+    options: {
+      items?: string[];
+      existing?: string[];
+      preview?: boolean;
+      collection?: Record<string, unknown>;
+      basemapsCategory?: '' | 'auto' | Category;
+      basemapsIndividual?: 'auto' | 'individual' | 'combined';
+    } = {},
   ): Promise<{ files: GithubFiles[]; body: string | undefined }> {
     const items = options.items ?? [];
     const links = items.map((item) => ({ rel: 'item', href: `./${item}` }));
-    const collection = { id: 'any-id', title: 'any-title', 'linz:region': 'new-zealand', links };
+    const collection = { id: 'any-id', title: 'any-title', 'linz:region': 'new-zealand', links, ...options.collection };
     await fsa.write(fsa.toUrl('memory://source/collection.json'), Buffer.from(JSON.stringify(collection)));
     if (options.preview !== false) await fsa.write(fsa.toUrl('memory://source/config-url'), Buffer.from(configUrl));
     for (const item of items) await fsa.write(fsa.toUrl(`memory://source/${item}`), Buffer.from('{}'));
@@ -62,6 +71,9 @@ describe('commandStacGithubImport', () => {
       repoName,
       copyOption: '--force-no-clobber',
       ticket: '',
+      basemapsCategory: options.basemapsCategory ?? '',
+      basemapsIndividual: options.basemapsIndividual ?? 'auto',
+      basemapsAerial: aerialMap,
     });
     return pullRequest;
   }
@@ -122,4 +134,63 @@ describe('commandStacGithubImport', () => {
       [`${folder}/collection.json`, 'publish-odr-parameters/any-id.yaml'],
     );
   });
+
+  const BasemapsCases: {
+    name: string;
+    repoName: string;
+    options: Parameters<typeof importCollection>[2];
+    expected: { basemaps_category?: string; basemaps_individual?: string };
+  }[] = [
+    {
+      name: 'explicit values',
+      repoName: 'linz/imagery',
+      options: { basemapsCategory: 'Urban Aerial Photos', basemapsIndividual: 'combined' },
+      expected: { basemaps_category: 'Urban Aerial Photos', basemaps_individual: 'combined' },
+    },
+    {
+      name: 'explicit values outside linz/imagery',
+      repoName: 'linz/elevation',
+      options: { basemapsCategory: 'Elevation', basemapsIndividual: 'combined' },
+      expected: { basemaps_category: 'Elevation', basemaps_individual: 'combined' },
+    },
+    {
+      name: 'auto from a linz/imagery collection in the aerial map',
+      repoName: 'linz/imagery',
+      options: {
+        basemapsCategory: 'auto',
+        collection: {
+          'linz:geospatial_category': 'urban-aerial-photos',
+          'linz:lifecycle': 'ongoing',
+          'linz:slug': 'any-slug_2025_0.1m',
+        },
+      },
+      expected: { basemaps_category: 'Urban Aerial Photos', basemaps_individual: 'combined' },
+    },
+    {
+      name: 'auto for a collection without a Basemaps category',
+      repoName: 'linz/imagery',
+      options: { basemapsCategory: 'auto', collection: { 'linz:geospatial_category': 'near-infrared-aerial-photos' } },
+      expected: {},
+    },
+    {
+      name: 'auto outside linz/imagery',
+      repoName: 'linz/elevation',
+      options: { basemapsCategory: 'auto', collection: { 'linz:geospatial_category': 'dem' } },
+      expected: {},
+    },
+  ];
+  for (const { name, repoName, options, expected } of BasemapsCases) {
+    it(`should write the Basemaps import parameters for ${name}`, async (t) => {
+      await fsa.write(aerialMap, Buffer.from(JSON.stringify({ layers: [{ name: 'any-slug-2025-0.1m' }] })));
+      const { files, body } = await importCollection(t, repoName, options);
+
+      const parameters = JSON.parse(files[1]?.content ?? '') as Record<string, string>;
+      const basemaps = Object.fromEntries(Object.entries(parameters).filter(([key]) => key.startsWith('basemaps_')));
+      assert.deepEqual(basemaps, expected);
+      const line = expected.basemaps_category
+        ? `**Basemaps import:** ${expected.basemaps_category}, ${expected.basemaps_individual}`
+        : '**Basemaps import:**';
+      assert.equal(body?.includes(line), expected.basemaps_category != null);
+    });
+  }
 });

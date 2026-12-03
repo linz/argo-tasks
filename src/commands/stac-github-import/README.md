@@ -8,14 +8,17 @@ stac-github-import <options>
 
 ### Options
 
-| Usage                 | Description                                                               | Options               |
-| --------------------- | ------------------------------------------------------------------------- | --------------------- |
-| --config <str>        | Location of role configuration file                                       | optional              |
-| --source <value>      | Source location of the collection.json file                               |                       |
-| --target <value>      | Target location for the collection.json file                              |                       |
-| --repo-name <value>   | One of 'linz/coastal', 'linz/elevation', 'linz/flood-map', 'linz/imagery' | default: linz/imagery |
-| --copy-option <value> | One of '--force', '--no-clobber', '--force-no-clobber'                    | default: --no-clobber |
-| --ticket <str>        | Associated JIRA ticket e.g. AIP-74                                        | default:              |
+| Usage                         | Description                                                                                                                     | Options                                                                                           |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| --config <str>                | Location of role configuration file                                                                                             | optional                                                                                          |
+| --source <value>              | Source location of the collection.json file                                                                                     |                                                                                                   |
+| --target <value>              | Target location for the collection.json file                                                                                    |                                                                                                   |
+| --repo-name <value>           | One of 'linz/coastal', 'linz/elevation', 'linz/flood-map', 'linz/imagery'                                                       | default: linz/imagery                                                                             |
+| --copy-option <value>         | One of '--force', '--no-clobber', '--force-no-clobber'                                                                          | default: --no-clobber                                                                             |
+| --ticket <str>                | Associated JIRA ticket e.g. AIP-74                                                                                              | default:                                                                                          |
+| --basemaps-category <value>   | Basemaps import category for the parameters file, "auto" from the collection (linz/imagery only), empty for no Basemaps import  | default:                                                                                          |
+| --basemaps-individual <value> | Basemaps import as a standalone layer (individual) or into the aerial map (combined), "auto" from the collection and aerial map | default: auto                                                                                     |
+| --basemaps-aerial <value>     | Basemaps aerial map tile set config for "auto" --basemaps-individual                                                            | default: https://raw.githubusercontent.com/linz/basemaps-config/master/config/tileset/aerial.json |
 
 ### Flags
 
