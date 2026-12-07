@@ -1,5 +1,13 @@
 # Changelog
 
+## [8.8.0](https://github.com/linz/argo-tasks/compare/v8.7.0...v8.8.0) (2026-12-07)
+
+
+### Features
+
+* **stac-github-import:** add basemaps import parameters TDE-2287 ([#1461](https://github.com/linz/argo-tasks/issues/1461)) ([89bd8dd](https://github.com/linz/argo-tasks/commit/89bd8dd7235ec9b8ff0912fe891e71b916d83072))
+* **stac-github-import:** resolve auto basemaps category for linz/coastal TDE-2295 ([#1467](https://github.com/linz/argo-tasks/issues/1467)) ([8b24d78](https://github.com/linz/argo-tasks/commit/8b24d784d7245cd79355d714ebbf9187da04b037))
+
 ## [8.7.0](https://github.com/linz/argo-tasks/compare/v8.6.0...v8.7.0) (2026-12-02)
 
 
