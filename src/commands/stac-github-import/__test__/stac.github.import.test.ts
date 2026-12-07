@@ -173,7 +173,26 @@ describe('commandStacGithubImport', () => {
       expected: {},
     },
     {
-      name: 'auto outside linz/imagery',
+      name: 'auto from a linz/coastal ancillary collection',
+      repoName: 'linz/coastal',
+      options: {
+        basemapsCategory: 'auto',
+        collection: {
+          'linz:geospatial_category': 'ancillary-aerial-photos',
+          'linz:slug': 'any-coast_2025',
+          gsd: 0.075,
+        },
+      },
+      expected: { basemaps_category: 'Urban Aerial Photos', basemaps_individual: 'individual' },
+    },
+    {
+      name: 'auto from a linz/coastal elevation collection',
+      repoName: 'linz/coastal',
+      options: { basemapsCategory: 'auto', collection: { 'linz:geospatial_category': 'dem' } },
+      expected: {},
+    },
+    {
+      name: 'auto from a linz/elevation collection',
       repoName: 'linz/elevation',
       options: { basemapsCategory: 'auto', collection: { 'linz:geospatial_category': 'dem' } },
       expected: {},

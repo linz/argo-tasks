@@ -30,8 +30,6 @@ const BasemapsCategories: Partial<Record<GeospatialDataCategory, Category>> = {
   [GeospatialDataCategories.UrbanAerialPhotos]: 'Urban Aerial Photos',
   [GeospatialDataCategories.ScannedAerialPhotos]: 'Scanned Aerial Imagery',
   [GeospatialDataCategories.SatelliteImagery]: 'Satellite Imagery',
-  [GeospatialDataCategories.Dem]: 'Elevation',
-  [GeospatialDataCategories.Dsm]: 'Elevation',
 };
 
 /** Max GSD in metres of ancillary aerial photos imported as 'Urban Aerial Photos' */
@@ -95,7 +93,7 @@ export const commandStacGithubImport = command({
     basemapsCategory: option({
       type: oneOf(['', 'auto', ...Categories]),
       long: 'basemaps-category',
-      description: `Basemaps import category for the parameters file, "auto" from the collection (${imageryRepo} only), empty for no Basemaps import`,
+      description: `Basemaps import category for the parameters file, "auto" from the collection (imagery only), empty for no Basemaps import`,
       defaultValue: () => '' as const,
       defaultValueIsSerializable: true,
     }),
@@ -212,14 +210,12 @@ export const commandStacGithubImport = command({
 async function getBasemapsParameters(
   collection: st.StacCollection & StacCollectionLinz,
   args: {
-    repoName: string;
     basemapsCategory: '' | 'auto' | Category;
     basemapsIndividual: 'auto' | BasemapsIndividual;
     basemapsAerial: URL;
   },
 ): Promise<{ basemaps_category: Category; basemaps_individual: BasemapsIndividual } | undefined> {
   if (args.basemapsCategory === '') return undefined;
-  if (args.basemapsCategory === 'auto' && args.repoName !== imageryRepo) return undefined;
   const category = args.basemapsCategory === 'auto' ? getBasemapsCategory(collection) : args.basemapsCategory;
   if (category == null) return undefined;
   const individual =
@@ -244,7 +240,7 @@ export function getBasemapsCategory(collection: StacCollectionLinz): Category | 
       ? getAncillaryCategory(collection.gsd)
       : BasemapsCategories[geospatialCategory];
   if (category == null) return undefined;
-  if (category !== 'Elevation' && collection['linz:event_name']) return 'Event';
+  if (collection['linz:event_name']) return 'Event';
   return category;
 }
 
