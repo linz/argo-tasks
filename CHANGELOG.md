@@ -1,5 +1,12 @@
 # Changelog
 
+## [8.8.1](https://github.com/linz/argo-tasks/compare/v8.8.0...v8.8.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **group:** match input file sizes when paths contain brackets TDE-2315 ([#1468](https://github.com/linz/argo-tasks/issues/1468)) ([a411900](https://github.com/linz/argo-tasks/commit/a4119001797d3df11b1a3b3dd1177d3b49965b54))
+
 ## [8.8.0](https://github.com/linz/argo-tasks/compare/v8.7.0...v8.8.0) (2026-12-07)
 
 
