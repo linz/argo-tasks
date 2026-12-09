@@ -23,7 +23,8 @@ export async function getFileSizes(files: URL[]): Promise<Map<string, number>> {
     const location = new URL(folder);
     logger.debug({ location: protocolAwareString(location) }, 'Group:List');
     for await (const file of fsa.details(location, { recursive: false })) {
-      if (file.size != null) sizes.set(file.url.href, file.size);
+      // S3 listings percent-encode characters like brackets, so key by the decoded URL
+      if (file.size != null) sizes.set(decodeURI(file.url.href), file.size);
     }
   }
   return sizes;
@@ -38,7 +39,7 @@ export async function getItemSizes(items: unknown[]): Promise<number[]> {
   const itemSizes = inputs.map((files) => {
     let size = 0;
     for (const file of files) {
-      const fileSize = sizes.get(file.href);
+      const fileSize = sizes.get(decodeURI(file.href));
       if (fileSize == null) missing++;
       else size += fileSize;
     }

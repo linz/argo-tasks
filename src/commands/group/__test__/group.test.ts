@@ -135,6 +135,19 @@ describe('group --group-size', () => {
     ]);
   });
 
+  it('should match input sizes when folder names contain spaces and brackets', async (t) => {
+    const a = await item('a', ['NZ 10m (2017-2018)/a.tiff', 4]);
+    const b = await item('b', ['NZ 10m (2017-2018)/b.tiff', 4]);
+    // S3 listings percent-encode brackets, unlike URLs built from the input paths
+    const details = sourceFs.details.bind(sourceFs);
+    t.mock.method(sourceFs, 'details', async function* (loc: URL, opts?: { recursive?: boolean }) {
+      for await (const file of details(loc, opts)) {
+        yield { ...file, url: new URL(file.url.href.replaceAll('(', '%28').replaceAll(')', '%29')) };
+      }
+    });
+    assert.deepEqual(await runGroup([a, b], 50, '4'), [[a], [b]]);
+  });
+
   it('should fail when no item has input file sizes', async () => {
     const missing = { output: 'missing', input: ['memory://source/missing.tiff'] };
     await assert.rejects(runGroup(['a', missing, 'b'], 2, '10'), /no input file sizes found/);
