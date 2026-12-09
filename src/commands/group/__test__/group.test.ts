@@ -148,6 +148,19 @@ describe('group --group-size', () => {
     assert.deepEqual(await runGroup([a, b], 50, '4'), [[a], [b]]);
   });
 
+  it('should match input sizes when file names contain a literal %', async (t) => {
+    const a = await item('a', ['x/100%complete.tiff', 4]);
+    const b = await item('b', ['x/b.tiff', 4]);
+    // S3 listings percent-encode a literal % as %25
+    const details = sourceFs.details.bind(sourceFs);
+    t.mock.method(sourceFs, 'details', async function* (loc: URL, opts?: { recursive?: boolean }) {
+      for await (const file of details(loc, opts)) {
+        yield { ...file, url: new URL(file.url.href.replace('100%complete', '100%25complete')) };
+      }
+    });
+    assert.deepEqual(await runGroup([a, b], 50, '4'), [[a], [b]]);
+  });
+
   it('should fail when no item has input file sizes', async () => {
     const missing = { output: 'missing', input: ['memory://source/missing.tiff'] };
     await assert.rejects(runGroup(['a', missing, 'b'], 2, '10'), /no input file sizes found/);
