@@ -48,7 +48,13 @@ export type BasemapsIndividual = 'individual' | 'combined';
 /**
  * Repositories that a STAC collection may be imported into
  */
-export const ValidRepos: string[] = ['linz/coastal', 'linz/elevation', 'linz/flood-map', imageryRepo];
+export const ValidRepos: string[] = [
+  'linz/bathymetry',
+  'linz/coastal',
+  'linz/elevation',
+  'linz/flood-map',
+  imageryRepo,
+];
 
 export const ItemRepos: string[] = ['linz/flood-map'];
 
