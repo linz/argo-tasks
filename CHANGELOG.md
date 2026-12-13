@@ -1,5 +1,12 @@
 # Changelog
 
+## [8.9.0](https://github.com/linz/argo-tasks/compare/v8.8.1...v8.9.0) (2026-12-11)
+
+
+### Features
+
+* allow linz/bathymetry in stac-github-import TDE-2312 ([#1470](https://github.com/linz/argo-tasks/issues/1470)) ([5e249b5](https://github.com/linz/argo-tasks/commit/5e249b576ed6c3af625f4c7376f38e19857848c4))
+
 ## [8.8.1](https://github.com/linz/argo-tasks/compare/v8.8.0...v8.8.1) (2026-12-09)
 
 
