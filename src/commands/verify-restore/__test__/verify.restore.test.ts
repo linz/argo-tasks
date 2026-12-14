@@ -1,6 +1,6 @@
-import type { HeadObjectCommandOutput } from '@aws-sdk/client-s3';
-import type { FileInfo } from '@chunkd/fs';
+import type { HeadObjectCommand, HeadObjectCommandOutput } from '@aws-sdk/client-s3';
 import { fsa } from '@chunkd/fs';
+import type { AwsS3CredentialProvider, FsAwsS3 } from '@chunkd/fs-aws';
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
 
@@ -11,6 +11,7 @@ import {
   fetchResultKeysFromReport,
   isRestoreCompleted,
   parseReportResult,
+  sendHeadObject,
 } from '../verify.restore.ts';
 
 describe('fetchResultKeysFromReport', () => {
@@ -177,40 +178,68 @@ describe('parseReportResult', () => {
   });
 });
 
+const $metadata = { httpStatusCode: 200, requestId: '', extendedRequestId: '', cfId: '' };
+
 describe('isRestoreCompleted', () => {
   it('returns true if Restore is ongoing-request="false"', () => {
-    const headObjectOutput: HeadObjectCommandOutput = {
+    const output: HeadObjectCommandOutput = {
       Restore: 'ongoing-request="false", expiry-date="Sat, 16 Aug 2025 00:00:00 GMT"',
-      $metadata: { httpStatusCode: 200, requestId: '', extendedRequestId: '', cfId: '' },
+      $metadata,
     };
-    const fileInfo: FileInfo<HeadObjectCommandOutput> = {
-      url: fsa.toUrl('s3://bucket/key'), // not used in isRestoreCompleted
-      $response: headObjectOutput,
-    };
-    assert.strictEqual(isRestoreCompleted(fileInfo), true);
+    assert.strictEqual(isRestoreCompleted(output), true);
   });
 
   it('returns false if Restore is ongoing-request="true"', () => {
-    const headObjectOutput: HeadObjectCommandOutput = {
-      Restore: 'ongoing-request="true"',
-      $metadata: { httpStatusCode: 200, requestId: '', extendedRequestId: '', cfId: '' },
-    };
-    const fileInfo: FileInfo<HeadObjectCommandOutput> = {
-      url: fsa.toUrl('s3://bucket/key'), // not used in isRestoreCompleted
-      $response: headObjectOutput,
-    };
-    assert.strictEqual(isRestoreCompleted(fileInfo), false);
+    assert.strictEqual(isRestoreCompleted({ Restore: 'ongoing-request="true"', $metadata }), false);
   });
 
   it('throws if Restore is undefined', () => {
-    const headObjectOutput: HeadObjectCommandOutput = {
-      $metadata: { httpStatusCode: 200, requestId: '', extendedRequestId: '', cfId: '' },
-    };
-    const fileInfo: FileInfo<HeadObjectCommandOutput> = {
-      url: fsa.toUrl('s3://bucket/key'), // not used in isRestoreCompleted
-      ...headObjectOutput,
-    };
-    assert.throws(() => isRestoreCompleted(fileInfo), /undefined/);
+    assert.throws(() => isRestoreCompleted({ $metadata }), /undefined/);
+  });
+});
+
+describe('sendHeadObject', () => {
+  const url = fsa.toUrl('s3://bucket/key');
+
+  function mockFs(send: (cmd: HeadObjectCommand) => Promise<unknown>): FsAwsS3 {
+    return { s3: { send }, name: 's3' } as unknown as FsAwsS3;
+  }
+
+  it('returns the Restore header from the head output', async () => {
+    const fs = mockFs((cmd) => {
+      assert.deepEqual(cmd.input, { Bucket: 'bucket', Key: 'key', RequestPayer: undefined });
+      return Promise.resolve({ Restore: 'ongoing-request="false"', $metadata });
+    });
+    const output = await sendHeadObject(fs, url, 'bucket', 'key');
+    assert.strictEqual(isRestoreCompleted(output), true);
+  });
+
+  it('returns no Restore when the header is absent', async () => {
+    const output = await sendHeadObject(
+      mockFs(() => Promise.resolve({ $metadata })),
+      url,
+      'bucket',
+      'key',
+    );
+    assert.strictEqual(output.Restore, undefined);
+  });
+
+  it('retries with the role-config file system on 403', async () => {
+    const roleFs = mockFs(() => Promise.resolve({ Restore: 'ongoing-request="true"', $metadata }));
+    const fs = mockFs(() =>
+      Promise.reject(Object.assign(new Error('Forbidden'), { $metadata: { httpStatusCode: 403 } })),
+    );
+    fs.credentials = { find: () => Promise.resolve(roleFs) } as unknown as AwsS3CredentialProvider;
+    const output = await sendHeadObject(fs, url, 'bucket', 'key');
+    assert.strictEqual(isRestoreCompleted(output), false);
+  });
+
+  it('throws on 403 when no credentials match', async () => {
+    const fs = mockFs(() =>
+      Promise.reject(Object.assign(new Error('Forbidden'), { $metadata: { httpStatusCode: 403 } })),
+    );
+    fs.credentials = { find: () => Promise.resolve(null) } as unknown as AwsS3CredentialProvider;
+    await assert.rejects(sendHeadObject(fs, url, 'bucket', 'key'), /Forbidden/);
   });
 });
 

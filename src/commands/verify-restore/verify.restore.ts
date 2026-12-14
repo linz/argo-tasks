@@ -1,6 +1,7 @@
 import type { HeadObjectCommandOutput } from '@aws-sdk/client-s3';
-import type { FileInfo } from '@chunkd/fs';
+import { HeadObjectCommand } from '@aws-sdk/client-s3';
 import { fsa } from '@chunkd/fs';
+import type { FsAwsS3 } from '@chunkd/fs-aws';
 import { command, option, positional } from 'cmd-ts';
 import pLimit from 'p-limit';
 
@@ -180,28 +181,52 @@ export function parseReportResult(result: string): ReportResult[] {
 }
 
 /**
- * Heads an S3 object.
+ * Heads an S3 object with the S3 client directly, as `fsa.head()` drops the non-enumerable `$response` holding `Restore`.
+ * Falls back to the role-config credentials on 403 for cross-account buckets.
  *
  * @param path - The S3 path to the object to get info from.
  * @throws Will throw an error if the headObject request fails.
  * @returns The head object output.
  */
-async function headS3Object(path: { Bucket: string; Key: string }): Promise<FileInfo<HeadObjectCommandOutput>> {
+async function headS3Object(path: { Bucket: string; Key: string }): Promise<HeadObjectCommandOutput> {
   const objectKey = decodeFormUrlEncoded(path.Key);
   const objectPath = `s3://${path.Bucket}/${objectKey}`;
   logger.info({ path: objectPath }, 'VerifyRestore:HeadS3Object:Start');
   try {
-    const fileInfo = (await fsa.head(fsa.toUrl(objectPath))) as FileInfo<HeadObjectCommandOutput>;
-    if (!fileInfo) {
-      throw new Error('No info returned when trying to head the object');
-    }
-    logger.info({ path: objectPath, fileInfo }, 'VerifyRestore:HeadS3Object:Done');
-    return fileInfo;
+    const url = fsa.toUrl(objectPath);
+    const output = await sendHeadObject(fsa.get(url, 'r') as FsAwsS3, url, path.Bucket, objectKey);
+    logger.info({ path: objectPath, restore: output.Restore }, 'VerifyRestore:HeadS3Object:Done');
+    return output;
   } catch (error) {
     logger.error({ path: objectPath, error }, 'VerifyRestore:HeadS3Object:Failed');
     throw new Error(`Failed to headObject() for ${objectPath}: ${String(error)}`);
   }
 }
+
+function isForbidden(error: unknown): boolean {
+  return (error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 403;
+}
+
+/** Send HeadObject, retrying once with the role-config file system on 403. */
+export async function sendHeadObject(
+  fs: FsAwsS3,
+  url: URL,
+  Bucket: string,
+  Key: string,
+): Promise<HeadObjectCommandOutput> {
+  try {
+    return await fs.s3.send(
+      new HeadObjectCommand({ Bucket, Key, RequestPayer: fs.requestPayer === 'requester' ? 'requester' : undefined }),
+    );
+  } catch (error) {
+    if (fs.credentials != null && isForbidden(error)) {
+      const roleFs = await fs.credentials.find(url, 'r');
+      if (roleFs) return sendHeadObject(roleFs, url, Bucket, Key);
+    }
+    throw error;
+  }
+}
+
 /**
  * Checks if the restore is completed by examining the Restore field in the headObject output.
  * If the Restore field is 'ongoing-request="false"', it means the restore is completed.
@@ -209,11 +234,11 @@ async function headS3Object(path: { Bucket: string; Key: string }): Promise<File
  * @throws Will throw an error if the restore status is undefined.
  * @returns A boolean indicating whether the restore is completed.
  */
-export function isRestoreCompleted(fileInfo: FileInfo<HeadObjectCommandOutput>): boolean {
+export function isRestoreCompleted(headObjectOutput: HeadObjectCommandOutput): boolean {
   logger.info('VerifyRestore:CheckingRestoreStatus');
-  const restoreStatus = fileInfo.$response?.Restore;
+  const restoreStatus = headObjectOutput.Restore;
   if (restoreStatus === undefined) {
-    logger.error({ headObjectOutput: fileInfo }, 'VerifyRestore:RestoreStatusUndefined');
+    logger.error({ headObjectOutput }, 'VerifyRestore:RestoreStatusUndefined');
     throw new Error('Restore status is undefined.');
   }
   logger.info({ restoreStatus }, 'VerifyRestore:RestoreStatus');
