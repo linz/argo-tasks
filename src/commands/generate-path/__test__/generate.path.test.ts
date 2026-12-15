@@ -204,6 +204,17 @@ describe('GeneratePathGeospatialDataCategories', () => {
       's3://nz-coastal/northland/doubtless-bay-and-mangonui-harbour_2025/intensity_2m/2193/',
     );
   });
+  it('Should match - point cloud from slug', () => {
+    const metadata: PathMetadata = {
+      targetBucketName: 'nz-elevation',
+      geospatialCategory: 'point-cloud',
+      region: 'auckland',
+      slug: 'auckland_2023',
+      gsd: 1,
+      epsg: 2193,
+    };
+    assert.equal(generatePath(metadata), 's3://nz-elevation/auckland/auckland_2023/pc/2193/');
+  });
   it('Should error - invalid geospatial category', () => {
     const metadata: PathMetadata = {
       targetBucketName: 'nz-imagery',
