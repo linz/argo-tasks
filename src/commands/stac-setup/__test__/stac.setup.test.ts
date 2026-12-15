@@ -188,6 +188,28 @@ describe('stac-setup', () => {
     const slug = await fsa.read(fsa.toUrl('memory:///tmp/stac-setup/linz-slug'));
     assert.equal(String(slug), 'chatham-islands_sn8066_1982-1983_0.375m');
   });
+  it('should generate a new collection id for a point cloud at its pc path', async (t) => {
+    const exists = t.mock.method(fsa, 'exists', () => Promise.resolve(false));
+
+    await commandStacSetup.handler({
+      ...BaseArgs,
+      startYear: '2023',
+      endYear: '2024',
+      gsd: '',
+      dataType: '',
+      geospatialCategory: 'point-cloud',
+      targetBucketName: 'nz-elevation',
+    });
+
+    assert.equal(
+      String(exists.mock.calls[0]?.arguments[0]),
+      's3://nz-elevation/gisborne/wairoa_2023-2024/pc/2193/collection.json',
+    );
+    const slug = await fsa.read(fsa.toUrl('memory:///tmp/stac-setup/linz-slug'));
+    assert.equal(String(slug), 'wairoa_2023-2024');
+    const collectionId = await fsa.read(fsa.toUrl('memory:///tmp/stac-setup/collection-id'));
+    assert.match(String(collectionId), /^[0-9A-HJKMNP-TV-Z]{26}$/);
+  });
 
   it('should error if startDate and startYear are both supplied', async () => {
     const baseArgs = {
