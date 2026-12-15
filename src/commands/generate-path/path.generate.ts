@@ -7,6 +7,8 @@ import type { StacCollection, StacItem } from 'stac-ts';
 import { CliInfo } from '../../cli.info.ts';
 import { logger } from '../../log.ts';
 import { protocolAwareString } from '../../utils/filelist.ts';
+import type { LasHeader } from '../../utils/las.ts';
+import { isPointCloud, readLasHeader } from '../../utils/las.ts';
 import { MapSheetRegistry } from '../../utils/mapsheet.ts';
 import type { StacCollectionLinz } from '../../utils/metadata.ts';
 import { GeospatialDataCategories, isCoastalAncillary } from '../../utils/metadata.ts';
@@ -51,15 +53,15 @@ export const commandGeneratePath = command({
     const collection = await fsa.readJson<StacCollection & StacCollectionLinz>(new URL('collection.json', args.source));
     if (collection == null) throw new Error(`Failed to get collection.json from ${protocolAwareString(args.source)}.`);
 
-    const tiff = await loadFirstTiff(args.source, collection);
+    const { gsd, epsg } = await loadGsdEpsg(args.source, collection);
 
     const metadata: PathMetadata = {
       targetBucketName: formatBucketName(args.targetBucketName),
       geospatialCategory: collection['linz:geospatial_category'],
       region: collection['linz:region'],
       slug: collection['linz:slug'],
-      gsd: extractGsd(tiff),
-      epsg: extractEpsg(tiff),
+      gsd,
+      epsg,
     };
 
     const target = generatePath(metadata);
@@ -136,6 +138,21 @@ export function formatBucketName(bucketName: string): string {
  */
 
 /**
+ * GSD and EPSG of a collection from its first TIFF.
+ * Point clouds have no GSD, so only their EPSG is read, from their first point cloud
+ */
+export async function loadGsdEpsg(
+  source: URL,
+  collection: StacCollection & StacCollectionLinz,
+): Promise<{ gsd: number; epsg: number }> {
+  if (collection['linz:geospatial_category'] === GeospatialDataCategories.PointCloud) {
+    return { gsd: 0, epsg: extractPointCloudEpsg(await loadFirstPointCloud(source, collection)) };
+  }
+  const tiff = await loadFirstTiff(source, collection);
+  return { gsd: extractGsd(tiff), epsg: extractEpsg(tiff) };
+}
+
+/**
  * Gets the first item listed in collection
  *
  * @returns the item and its location
@@ -170,6 +187,21 @@ export async function loadFirstTiff(source: URL, collection: StacCollection): Pr
 }
 
 /**
+ * Gets the LAS header of the first LAS/LAZ asset of the first item listed in collection
+ */
+export async function loadFirstPointCloud(source: URL, collection: StacCollection): Promise<LasHeader> {
+  const { item, itemLocation } = await loadFirstItem(source, collection);
+
+  const pointCloudLocation = Object.values(item.assets)
+    .map((asset) => new URL(asset.href, source))
+    .find(isPointCloud);
+  if (pointCloudLocation == null) {
+    throw new Error(`No point cloud assets in Item: ${protocolAwareString(itemLocation)}`);
+  }
+  return readLasHeader(pointCloudLocation);
+}
+
+/**
  * Load the ground sample distance from a tiff
  *
  * @throws if no GSD is defined
@@ -195,6 +227,16 @@ export function extractEpsg(tiff: Tiff): number {
   const epsg = tiff.images[0]?.epsg;
   if (epsg == null) throw new Error(`Missing epsg tiff tag: ${protocolAwareString(tiff.source.url)}`);
   return validateEpsg(epsg, `tiff: ${protocolAwareString(tiff.source.url)}`);
+}
+
+/**
+ * Load the horizontal projection EPSG code from a point cloud LAS header
+ *
+ * @throws if no EPSG code is defined
+ */
+export function extractPointCloudEpsg(header: LasHeader): number {
+  if (header.epsg == null) throw new Error(`Missing point cloud CRS: ${protocolAwareString(header.source)}`);
+  return validateEpsg(header.epsg, `point cloud: ${protocolAwareString(header.source)}`);
 }
 
 /**

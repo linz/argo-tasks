@@ -3,6 +3,7 @@ import assert from 'node:assert';
 import { beforeEach, describe, it } from 'node:test';
 
 import { RgbaNztm2000Tiff } from '../../../__test__/tiff.util.ts';
+import { fakeLasHeader } from '../../../utils/__test__/las.data.ts';
 import type { CommandArguments } from '../../../utils/type.util.ts';
 import { UrlFolder } from '../../common.ts';
 import { SampleCollection } from '../../generate-path/__test__/sample.ts';
@@ -337,6 +338,45 @@ describe('command.generatePath', () => {
 
     const output = await fsa.read(fsa.toUrl('/tmp/generate-path/target'));
     assert.deepEqual(output.toString('utf-8'), 's3://some-output-bucket/wellington/source-test/rgb/2193/');
+  });
+
+  /** Point cloud collection with one item whose LAZ asset has the given horizontal EPSG */
+  async function writePointCloudCollection(epsg: number | null): Promise<void> {
+    await fsa.write(
+      fsa.toUrl('memory://bucket/source/pc/collection.json'),
+      Buffer.from(
+        JSON.stringify({
+          'linz:geospatial_category': 'point-cloud',
+          'linz:region': 'wellington',
+          'linz:slug': 'wellington_2024',
+          links: [{ href: './BQ32.json', rel: 'item' }],
+        }),
+      ),
+    );
+    await fsa.write(
+      fsa.toUrl('memory://bucket/source/pc/BQ32.json'),
+      Buffer.from(JSON.stringify({ assets: { data: { href: './BQ32.laz' } } })),
+    );
+    await fsa.write(fsa.toUrl('memory://bucket/source/pc/BQ32.laz'), fakeLasHeader([0, 0, 1, 1], { epsg }));
+  }
+
+  it('should generate a point cloud output with the EPSG of its first point cloud', async (t) => {
+    t.mock.method(fsa, 'exists', () => Promise.resolve(false));
+    await writePointCloudCollection(2193);
+
+    await commandGeneratePath.handler({ ...baseArgs, source: await UrlFolder.from('memory://bucket/source/pc/') });
+
+    const output = await fsa.read(fsa.toUrl('/tmp/generate-path/target'));
+    assert.deepEqual(output.toString('utf-8'), 's3://some-output-bucket/wellington/wellington_2024/pc/2193/');
+  });
+
+  it('should error when the first point cloud has no CRS', async () => {
+    await writePointCloudCollection(null);
+
+    await assert.rejects(
+      commandGeneratePath.handler({ ...baseArgs, source: await UrlFolder.from('memory://bucket/source/pc/') }),
+      { message: 'Missing point cloud CRS: memory://bucket/source/pc/BQ32.laz' },
+    );
   });
 
   it('should error when generated ODR destination already exists', async (t) => {
