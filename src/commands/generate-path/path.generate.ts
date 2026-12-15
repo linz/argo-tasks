@@ -136,6 +136,21 @@ export function formatBucketName(bucketName: string): string {
  */
 
 /**
+ * Gets the first item listed in collection
+ *
+ * @returns the item and its location
+ */
+async function loadFirstItem(source: URL, collection: StacCollection): Promise<{ item: StacItem; itemLocation: URL }> {
+  const itemLink = collection.links.find((f) => f.rel === 'item')?.href;
+  if (itemLink == null) throw new Error(`No items in collection from ${protocolAwareString(source)}.`);
+
+  const itemLocation = new URL(itemLink, source);
+  const item = await fsa.readJson<StacItem>(itemLocation);
+  if (item == null) throw new Error(`Failed to get item.json from ${protocolAwareString(itemLocation)}.`);
+  return { item, itemLocation };
+}
+
+/**
  * Gets tiff of first item listed in collection
  *
  * @param source
@@ -143,12 +158,7 @@ export function formatBucketName(bucketName: string): string {
  * @returns
  */
 export async function loadFirstTiff(source: URL, collection: StacCollection): Promise<Tiff> {
-  const itemLink = collection.links.find((f) => f.rel === 'item')?.href;
-  if (itemLink == null) throw new Error(`No items in collection from ${protocolAwareString(source)}.`);
-
-  const itemLocation = new URL(itemLink, source);
-  const item = await fsa.readJson<StacItem>(itemLocation);
-  if (item == null) throw new Error(`Failed to get item.json from ${protocolAwareString(itemLocation)}.`);
+  const { item, itemLocation } = await loadFirstItem(source, collection);
 
   const tiffLink = item.assets['visual']?.href;
   if (tiffLink == null) throw new Error(`No tiff assets in Item: ${protocolAwareString(itemLocation)}`);
@@ -183,10 +193,17 @@ export function extractGsd(tiff: Tiff): number {
  */
 export function extractEpsg(tiff: Tiff): number {
   const epsg = tiff.images[0]?.epsg;
-  if (epsg == null) {
-    throw new Error(`Missing epsg tiff tag: ${protocolAwareString(tiff.source.url)}`);
-  } else if (!Epsg.Codes.has(epsg) && MapSheetRegistry[epsg] == null) {
-    throw new Error(`Invalid EPSG code: ${epsg} on tiff: ${protocolAwareString(tiff.source.url)}`);
-  }
+  if (epsg == null) throw new Error(`Missing epsg tiff tag: ${protocolAwareString(tiff.source.url)}`);
+  return validateEpsg(epsg, `tiff: ${protocolAwareString(tiff.source.url)}`);
+}
+
+/**
+ * @throws if the EPSG code is not a known projection or LINZ map sheet projection
+ *
+ * @param epsg EPSG code to check
+ * @param from where the code was read from, for the error message
+ */
+function validateEpsg(epsg: number, from: string): number {
+  if (!Epsg.Codes.has(epsg) && MapSheetRegistry[epsg] == null) throw new Error(`Invalid EPSG code: ${epsg} on ${from}`);
   return epsg;
 }
