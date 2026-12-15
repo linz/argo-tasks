@@ -138,39 +138,7 @@ export const commandStacSetup = command({
       const slug = collection['linz:slug'];
       if (slug !== slugify(slug)) throw new Error(`Invalid slug: ${slug}.`);
 
-      let tiff: Tiff | undefined;
-      const getTiff = async (): Promise<Tiff> => (tiff ??= await loadFirstTiff(collectionLocation, collection));
-
-      const gsd = Number(collection['gsd']) || (await getTiff()).images[0]?.resolution[0];
-      if (gsd !== Number(args.gsd)) {
-        logger.error({ gsd, expected: args.gsd }, 'StacSetup:Error:GSDMismatch');
-        throw new Error(`GSD at ODR URL [${gsd}] does not match new TIFF GSD [${args.gsd}]`);
-      }
-
-      const dataType = collection['data_type'] ?? (await extractBandInformation(await getTiff()))[0];
-
-      if (dataType !== args.dataType) {
-        const isAllowedMismatch =
-          dataType === 'uint8' &&
-          args.dataType === 'uint16' &&
-          RgbCategories.has(collection['linz:geospatial_category']);
-        if (!isAllowedMismatch) {
-          logger.error({ dataType, expected: args.dataType }, 'StacSetup:Error:DataTypeMismatch');
-          throw new Error(`Data type at ODR URL [${dataType}] does not match new TIFF data type [${args.dataType}]`);
-        }
-        logger.warn(
-          {
-            odrUrl: protocolAwareString(collectionLocation),
-            odrDataType: dataType,
-            sourceDataType: args.dataType,
-            geospatialCategory: collection['linz:geospatial_category'],
-            reason:
-              'RGB imagery is standardised to 8-bit WebP, so a uint16 resupply of a uint8 ODR collection is allowed',
-          },
-          'StacSetup:Warn:OdrDataTypeMismatchAllowed',
-        );
-      }
-
+      await validateRasterResupply(collectionLocation, collection, args);
       const collectionId = collection['id'];
       await writeSetupFiles(slug, collectionId, args.output);
       logger.info({ duration: performance.now() - startTime, slug, collectionId }, 'StacSetup:Done');
@@ -214,6 +182,47 @@ export const commandStacSetup = command({
     }
   },
 });
+
+/**
+ * Check the GSD and band data type of the new TIFFs match the ODR collection being resupplied
+ *
+ * @throws if they differ, except a uint16 resupply of a uint8 RGB collection
+ */
+async function validateRasterResupply(
+  collectionLocation: URL,
+  collection: StacCollection & StacCollectionLinz,
+  args: { gsd: string; dataType: string },
+): Promise<void> {
+  let tiff: Tiff | undefined;
+  const getTiff = async (): Promise<Tiff> => (tiff ??= await loadFirstTiff(collectionLocation, collection));
+
+  const gsd = Number(collection['gsd']) || (await getTiff()).images[0]?.resolution[0];
+  if (gsd !== Number(args.gsd)) {
+    logger.error({ gsd, expected: args.gsd }, 'StacSetup:Error:GSDMismatch');
+    throw new Error(`GSD at ODR URL [${gsd}] does not match new TIFF GSD [${args.gsd}]`);
+  }
+
+  const dataType = collection['data_type'] ?? (await extractBandInformation(await getTiff()))[0];
+
+  if (dataType !== args.dataType) {
+    const isAllowedMismatch =
+      dataType === 'uint8' && args.dataType === 'uint16' && RgbCategories.has(collection['linz:geospatial_category']);
+    if (!isAllowedMismatch) {
+      logger.error({ dataType, expected: args.dataType }, 'StacSetup:Error:DataTypeMismatch');
+      throw new Error(`Data type at ODR URL [${dataType}] does not match new TIFF data type [${args.dataType}]`);
+    }
+    logger.warn(
+      {
+        odrUrl: protocolAwareString(collectionLocation),
+        odrDataType: dataType,
+        sourceDataType: args.dataType,
+        geospatialCategory: collection['linz:geospatial_category'],
+        reason: 'RGB imagery is standardised to 8-bit WebP, so a uint16 resupply of a uint8 ODR collection is allowed',
+      },
+      'StacSetup:Warn:OdrDataTypeMismatchAllowed',
+    );
+  }
+}
 
 function formatParts(...parts: string[]): string {
   return parts.filter((f) => f != null && f.length > 0).join('_');
