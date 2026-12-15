@@ -67,3 +67,14 @@ export const RgbnirCollection: StacCollection & StacCollectionLinz = {
   description: "RGBNIR imagery within the Hawke's Bay region captured in 2024.",
   'linz:geospatial_category': 'near-infrared-aerial-photos',
 };
+
+/** Point cloud collection, without a GSD */
+export const PointCloudCollection: StacCollection & StacCollectionLinz = {
+  ...SampleCollection,
+  id: '01HGF4RAQSM53Z26Y7C27T1GPC',
+  title: 'Palmerston North LiDAR Point Cloud (2024)',
+  description: 'Point cloud within the Manawatū-Whanganui region captured in 2024.',
+  'linz:geospatial_category': 'point-cloud',
+  'linz:slug': 'palmerston-north_2024',
+  gsd: undefined,
+};

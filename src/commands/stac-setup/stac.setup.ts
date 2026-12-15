@@ -9,7 +9,7 @@ import { logger } from '../../log.ts';
 import { extractBandInformation } from '../../utils/band.ts';
 import { protocolAwareString } from '../../utils/filelist.ts';
 import type { GeospatialDataCategory, StacCollectionLinz } from '../../utils/metadata.ts';
-import { isCoastalAncillary, RgbCategories } from '../../utils/metadata.ts';
+import { GeospatialDataCategories, isCoastalAncillary, RgbCategories } from '../../utils/metadata.ts';
 import { slugify } from '../../utils/slugify.ts';
 import { config, MeterAsString, registerCli, Url, UrlFolder, urlPathEndsWith, verbose } from '../common.ts';
 import type { PathMetadata } from '../generate-path/path.generate.ts';
@@ -138,7 +138,11 @@ export const commandStacSetup = command({
       const slug = collection['linz:slug'];
       if (slug !== slugify(slug)) throw new Error(`Invalid slug: ${slug}.`);
 
-      await validateRasterResupply(collectionLocation, collection, args);
+      // Point clouds have no TIFF, GSD or band data type to compare
+      if (collection['linz:geospatial_category'] !== GeospatialDataCategories.PointCloud) {
+        await validateRasterResupply(collectionLocation, collection, args);
+      }
+
       const collectionId = collection['id'];
       await writeSetupFiles(slug, collectionId, args.output);
       logger.info({ duration: performance.now() - startTime, slug, collectionId }, 'StacSetup:Done');

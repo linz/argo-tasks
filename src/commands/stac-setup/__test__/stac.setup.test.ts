@@ -9,7 +9,12 @@ import { MeterAsString } from '../../common.ts';
 import { formatBucketName, generatePath } from '../../generate-path/path.generate.ts';
 import type { SlugMetadata } from '../stac.setup.ts';
 import { commandStacSetup, formatDate, slugFromMetadata } from '../stac.setup.ts';
-import { HawkesBayResupplyCollection, RgbnirCollection, SampleCollection } from './stac.setup.data.ts';
+import {
+  HawkesBayResupplyCollection,
+  PointCloudCollection,
+  RgbnirCollection,
+  SampleCollection,
+} from './stac.setup.data.ts';
 
 describe('stac-setup', () => {
   const mem = new FsMemory();
@@ -287,6 +292,17 @@ describe('stac-setup', () => {
 
     const slug = await fsa.read(fsa.toUrl('memory:///tmp/stac-setup/linz-slug'));
     assert.strictEqual(slug.toString(), HawkesBayResupplyCollection['linz:slug']);
+  });
+
+  it('should keep the collection id of a point cloud ODR dataset without TIFF checks', async () => {
+    await fsa.write(collectionLocation, JSON.stringify(PointCloudCollection));
+
+    await commandStacSetup.handler({ ...BaseArgs, odrUrl: collectionLocation, gsd: '', dataType: '' });
+
+    const collectionId = await fsa.read(fsa.toUrl('memory:///tmp/stac-setup/collection-id'));
+    assert.strictEqual(String(collectionId), PointCloudCollection.id);
+    const slug = await fsa.read(fsa.toUrl('memory:///tmp/stac-setup/linz-slug'));
+    assert.strictEqual(String(slug), PointCloudCollection['linz:slug']);
   });
 
   it('should reject 16-bit resupply of 8-bit RGBNIR ODR dataset', async () => {
