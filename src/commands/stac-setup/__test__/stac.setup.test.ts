@@ -369,6 +369,16 @@ describe('slugFromMetadata', () => {
     };
     assert.equal(slugFromMetadata(metadata), 'auckland_2023');
   });
+  it('Should match - point cloud (no optional metadata)', () => {
+    const metadata: SlugMetadata = {
+      geospatialCategory: 'point-cloud',
+      geographicDescription: undefined,
+      region: 'auckland',
+      date: '2023',
+      gsd: '10',
+    };
+    assert.equal(slugFromMetadata(metadata), 'auckland_2023');
+  });
   it('Should match - dsm (no optional metadata)', () => {
     const metadata: SlugMetadata = {
       geospatialCategory: 'dsm',

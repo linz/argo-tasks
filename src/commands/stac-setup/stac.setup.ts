@@ -250,6 +250,7 @@ export function slugFromMetadata(metadata: SlugMetadata): string {
     case 'dem-hillshade-igor':
     case 'dsm-hillshade':
     case 'dsm-hillshade-igor':
+    case 'point-cloud':
       return formatParts(slugify(geographicDescription), metadata.date);
 
     case 'scanned-aerial-photos':
