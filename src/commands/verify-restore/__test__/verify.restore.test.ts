@@ -1,6 +1,7 @@
-import type { HeadObjectCommandOutput } from '@aws-sdk/client-s3';
+import type { HeadObjectCommandOutput, S3Client } from '@aws-sdk/client-s3';
 import type { FileInfo } from '@chunkd/fs';
 import { fsa } from '@chunkd/fs';
+import { FsAwsS3 } from '@chunkd/fs-aws';
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
 
@@ -236,5 +237,25 @@ describe('decodeFormUrlEncoded', () => {
       decodeFormUrlEncoded('%2Fpath%2Fto%2Bfile+with+spaces%2Band%2Bplus'),
       '/path/to+file with spaces+and+plus',
     );
+  });
+});
+
+describe('isRestoreCompleted with FsAwsS3.head', () => {
+  const $metadata = { httpStatusCode: 200, requestId: '', extendedRequestId: '', cfId: '' };
+  const url = fsa.toUrl('s3://bucket/key');
+
+  function head(output: HeadObjectCommandOutput): Promise<FileInfo<HeadObjectCommandOutput>> {
+    const fs = new FsAwsS3({ send: () => Promise.resolve(output) } as unknown as S3Client);
+    return fs.head(url) as Promise<FileInfo<HeadObjectCommandOutput>>;
+  }
+
+  it('reads Restore from a real head result', async () => {
+    const info = await head({ Restore: 'ongoing-request="false"', $metadata });
+    assert.strictEqual(isRestoreCompleted(info), true);
+  });
+
+  it('throws when the head result has no Restore', async () => {
+    const info = await head({ $metadata });
+    assert.throws(() => isRestoreCompleted(info), /undefined/);
   });
 });
