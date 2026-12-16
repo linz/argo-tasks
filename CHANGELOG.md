@@ -1,5 +1,12 @@
 # Changelog
 
+## [8.9.1](https://github.com/linz/argo-tasks/compare/v8.9.0...v8.9.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **verify-restore:** bump @chunkd/fs-aws to get $response from head TDE-2328 ([#1476](https://github.com/linz/argo-tasks/issues/1476)) ([e13a3e9](https://github.com/linz/argo-tasks/commit/e13a3e926d00ea97ebfa0c7c0d0adcc59e6e3898))
+
 ## [8.9.0](https://github.com/linz/argo-tasks/compare/v8.8.1...v8.9.0) (2026-12-11)
 
 
