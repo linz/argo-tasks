@@ -52,7 +52,13 @@ describe('readLasHeader', () => {
 
   it('should read the own EPSG code of WKT1 and WKT2 nodes only', () => {
     const vlrs = (wkt: string): LasVlr[] => [
-      { userId: 'LASF_Projection', recordId: 2112, description: '', data: new TextEncoder().encode(wkt).buffer },
+      {
+        userId: 'LASF_Projection',
+        recordId: 2112,
+        description: '',
+        // TextEncoder always returns a fresh ArrayBuffer, never a SharedArrayBuffer
+        data: new TextEncoder().encode(wkt).buffer,
+      },
     ];
     const unit = 'UNIT["metre",1,AUTHORITY["EPSG","9001"]]';
     assert.deepEqual(lasCrs(vlrs(`COMPD_CS["",PROJCS["",${unit}],VERT_CS["",${unit}]]`)), {
