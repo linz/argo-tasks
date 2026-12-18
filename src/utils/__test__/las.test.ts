@@ -57,7 +57,7 @@ describe('readLasHeader', () => {
         recordId: 2112,
         description: '',
         // TextEncoder always returns a fresh ArrayBuffer, never a SharedArrayBuffer
-        data: new TextEncoder().encode(wkt).buffer as ArrayBuffer,
+        data: new TextEncoder().encode(wkt).buffer,
       },
     ];
     const unit = 'UNIT["metre",1,AUTHORITY["EPSG","9001"]]';
