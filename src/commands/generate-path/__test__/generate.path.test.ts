@@ -211,10 +211,19 @@ describe('GeneratePathGeospatialDataCategories', () => {
       geospatialCategory: 'point-cloud',
       region: 'auckland',
       slug: 'auckland_2023',
-      gsd: 1,
       epsg: 2193,
     };
     assert.equal(generatePath(metadata), 's3://nz-elevation/auckland/auckland_2023/pc/2193/');
+  });
+  it('Should error - raster category without a GSD', () => {
+    const metadata: PathMetadata = {
+      targetBucketName: 'nz-elevation',
+      geospatialCategory: 'dem',
+      region: 'auckland',
+      slug: 'auckland_2023',
+      epsg: 2193,
+    };
+    assert.throws(() => generatePath(metadata), { message: 'Missing GSD for geospatial category dem.' });
   });
   it('Should error - invalid geospatial category', () => {
     const metadata: PathMetadata = {

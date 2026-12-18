@@ -19,7 +19,8 @@ export interface PathMetadata {
   geospatialCategory: string;
   region: string;
   slug: string;
-  gsd: number;
+  /** Ground sample distance in metres; not set for point clouds */
+  gsd?: number;
   epsg: number;
 }
 
@@ -89,7 +90,7 @@ export const commandGeneratePath = command({
  */
 export function generatePath(metadata: PathMetadata): string {
   const gsdSuffix = isCoastalAncillary(metadata.targetBucketName, metadata.geospatialCategory)
-    ? `_${metadata.gsd}m`
+    ? `_${requireGsd(metadata)}m`
     : '';
   if (
     metadata.geospatialCategory === GeospatialDataCategories.AncillaryAerialPhotos ||
@@ -116,7 +117,7 @@ export function generatePath(metadata: PathMetadata): string {
     metadata.geospatialCategory === GeospatialDataCategories.DsmHillshadeIgor ||
     metadata.geospatialCategory === GeospatialDataCategories.Intensity
   ) {
-    return `s3://${metadata.targetBucketName}/${metadata.region}/${metadata.slug}/${metadata.geospatialCategory}_${metadata.gsd}m/${metadata.epsg}/`;
+    return `s3://${metadata.targetBucketName}/${metadata.region}/${metadata.slug}/${metadata.geospatialCategory}_${requireGsd(metadata)}m/${metadata.epsg}/`;
   }
   if (metadata.geospatialCategory === GeospatialDataCategories.PointCloud) {
     return `s3://${metadata.targetBucketName}/${metadata.region}/${metadata.slug}/pc/${metadata.epsg}/`;
@@ -125,6 +126,14 @@ export function generatePath(metadata: PathMetadata): string {
   throw new Error(
     `Path can't be generated from collection as no matching category for ${metadata.geospatialCategory}.`,
   );
+}
+
+/** @throws if the category needs a GSD in its path but none was supplied */
+function requireGsd(metadata: PathMetadata): number {
+  if (metadata.gsd == null) {
+    throw new Error(`Missing GSD for geospatial category ${metadata.geospatialCategory}.`);
+  }
+  return metadata.gsd;
 }
 
 export function formatBucketName(bucketName: string): string {
@@ -139,14 +148,14 @@ export function formatBucketName(bucketName: string): string {
 
 /**
  * GSD and EPSG of a collection from its first TIFF.
- * Point clouds have no GSD, so only their EPSG is read, from their first point cloud
+ * Point clouds have no GSD, so only their EPSG is returned, read from their first point cloud
  */
 export async function loadGsdEpsg(
   source: URL,
   collection: StacCollection & StacCollectionLinz,
-): Promise<{ gsd: number; epsg: number }> {
+): Promise<{ gsd?: number; epsg: number }> {
   if (collection['linz:geospatial_category'] === GeospatialDataCategories.PointCloud) {
-    return { gsd: 0, epsg: extractPointCloudEpsg(await loadFirstPointCloud(source, collection)) };
+    return { epsg: extractPointCloudEpsg(await loadFirstPointCloud(source, collection)) };
   }
   const tiff = await loadFirstTiff(source, collection);
   return { gsd: extractGsd(tiff), epsg: extractEpsg(tiff) };

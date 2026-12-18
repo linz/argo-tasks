@@ -166,7 +166,7 @@ export const commandStacSetup = command({
       const pathMetadata: PathMetadata = {
         geospatialCategory: args.geospatialCategory,
         region: args.region,
-        gsd: Number(args.gsd),
+        gsd: args.gsd === '' ? undefined : Number(args.gsd),
         slug: slug,
         targetBucketName: bucketName,
         epsg: args.targetEpsg,

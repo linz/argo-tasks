@@ -413,7 +413,7 @@ describe('slugFromMetadata', () => {
       geographicDescription: undefined,
       region: 'auckland',
       date: '2023',
-      gsd: '10',
+      gsd: '',
     };
     assert.equal(slugFromMetadata(metadata), 'auckland_2023');
   });
