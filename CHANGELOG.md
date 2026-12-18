@@ -1,5 +1,12 @@
 # Changelog
 
+## [8.9.3](https://github.com/linz/argo-tasks/compare/v8.9.2...v8.9.3) (2026-12-18)
+
+
+### Bug Fixes
+
+* **deps:** bump node to 26.15.1 for CVE-2026-143945 TDE-2336 ([#1482](https://github.com/linz/argo-tasks/issues/1482)) ([1b8e8c0](https://github.com/linz/argo-tasks/commit/1b8e8c0cc09d07a7b97fa959145e5827c8b0b2af))
+
 ## [8.9.2](https://github.com/linz/argo-tasks/compare/v8.9.1...v8.9.2) (2026-12-17)
 
 
