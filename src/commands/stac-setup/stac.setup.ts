@@ -138,8 +138,16 @@ export const commandStacSetup = command({
       const slug = collection['linz:slug'];
       if (slug !== slugify(slug)) throw new Error(`Invalid slug: ${slug}.`);
 
+      const odrCategory = collection['linz:geospatial_category'];
+      if (odrCategory !== args.geospatialCategory) {
+        logger.error({ odrCategory, expected: args.geospatialCategory }, 'StacSetup:Error:GeospatialCategoryMismatch');
+        throw new Error(
+          `Geospatial category at ODR URL [${odrCategory}] does not match new dataset category [${args.geospatialCategory}]`,
+        );
+      }
+
       // Point clouds have no TIFF, GSD or band data type to compare
-      if (collection['linz:geospatial_category'] !== GeospatialDataCategories.PointCloud) {
+      if (odrCategory !== GeospatialDataCategories.PointCloud) {
         await validateRasterResupply(collectionLocation, collection, args);
       }
 

@@ -64,7 +64,7 @@ describe('stac-setup', () => {
       gsd: '0.3',
       region: 'gisborne',
       geographicDescription: 'Wairoa',
-      geospatialCategory: 'dem',
+      geospatialCategory: SampleCollection['linz:geospatial_category'],
     } as const;
     await commandStacSetup.handler(baseArgs);
 
@@ -241,6 +241,7 @@ describe('stac-setup', () => {
       commandStacSetup.handler({
         ...BaseArgs,
         odrUrl: collectionLocation,
+        geospatialCategory: SampleCollection['linz:geospatial_category'],
         gsd: '1', // different to collection which is 0.3
       }),
       { message: 'GSD at ODR URL [0.3] does not match new TIFF GSD [1]' },
@@ -251,6 +252,7 @@ describe('stac-setup', () => {
     await commandStacSetup.handler({
       ...BaseArgs,
       odrUrl: collectionLocation,
+      geospatialCategory: SampleCollection['linz:geospatial_category'],
       gsd: '0.3',
       dataType: 'uint8',
     });
@@ -267,6 +269,7 @@ describe('stac-setup', () => {
     await commandStacSetup.handler({
       ...BaseArgs,
       odrUrl: collectionLocation,
+      geospatialCategory: HawkesBayResupplyCollection['linz:geospatial_category'],
       gsd: '0.3',
       dataType: 'uint16',
     });
@@ -297,12 +300,27 @@ describe('stac-setup', () => {
   it('should keep the collection id of a point cloud ODR dataset without TIFF checks', async () => {
     await fsa.write(collectionLocation, JSON.stringify(PointCloudCollection));
 
-    await commandStacSetup.handler({ ...BaseArgs, odrUrl: collectionLocation, gsd: '', dataType: '' });
+    await commandStacSetup.handler({
+      ...BaseArgs,
+      odrUrl: collectionLocation,
+      geospatialCategory: PointCloudCollection['linz:geospatial_category'],
+      gsd: '',
+      dataType: '',
+    });
 
     const collectionId = await fsa.read(fsa.toUrl('memory:///tmp/stac-setup/collection-id'));
     assert.strictEqual(String(collectionId), PointCloudCollection.id);
     const slug = await fsa.read(fsa.toUrl('memory:///tmp/stac-setup/linz-slug'));
     assert.strictEqual(String(slug), PointCloudCollection['linz:slug']);
+  });
+
+  it('should reject an ODR collection with a different geospatial category', async () => {
+    await fsa.write(collectionLocation, JSON.stringify(PointCloudCollection));
+
+    await assert.rejects(
+      commandStacSetup.handler({ ...BaseArgs, odrUrl: collectionLocation, geospatialCategory: 'dem' }),
+      { message: 'Geospatial category at ODR URL [point-cloud] does not match new dataset category [dem]' },
+    );
   });
 
   it('should reject 16-bit resupply of 8-bit RGBNIR ODR dataset', async () => {
@@ -312,6 +330,7 @@ describe('stac-setup', () => {
       commandStacSetup.handler({
         ...BaseArgs,
         odrUrl: collectionLocation,
+        geospatialCategory: RgbnirCollection['linz:geospatial_category'],
         gsd: '0.3',
         dataType: 'uint16',
       }),
@@ -327,6 +346,7 @@ describe('stac-setup', () => {
       commandStacSetup.handler({
         ...BaseArgs,
         odrUrl: collectionLocation,
+        geospatialCategory: RgbnirCollection['linz:geospatial_category'],
         gsd: '0.3',
         dataType: 'uint8',
       }),
@@ -341,6 +361,7 @@ describe('stac-setup', () => {
     await commandStacSetup.handler({
       ...BaseArgs,
       odrUrl: collectionLocation,
+      geospatialCategory: RgbnirCollection['linz:geospatial_category'],
       gsd: '0.3',
       dataType: 'uint16',
     });
@@ -356,6 +377,7 @@ describe('stac-setup', () => {
       commandStacSetup.handler({
         ...BaseArgs,
         odrUrl: collectionLocation,
+        geospatialCategory: SampleCollection['linz:geospatial_category'],
         gsd: '0.3',
         dataType: 'uint8',
       }),
