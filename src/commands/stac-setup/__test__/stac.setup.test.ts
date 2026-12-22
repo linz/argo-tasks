@@ -9,7 +9,12 @@ import { MeterAsString } from '../../common.ts';
 import { formatBucketName, generatePath } from '../../generate-path/path.generate.ts';
 import type { SlugMetadata } from '../stac.setup.ts';
 import { commandStacSetup, formatDate, slugFromMetadata } from '../stac.setup.ts';
-import { HawkesBayResupplyCollection, RgbnirCollection, SampleCollection } from './stac.setup.data.ts';
+import {
+  HawkesBayResupplyCollection,
+  PointCloudCollection,
+  RgbnirCollection,
+  SampleCollection,
+} from './stac.setup.data.ts';
 
 describe('stac-setup', () => {
   const mem = new FsMemory();
@@ -59,7 +64,7 @@ describe('stac-setup', () => {
       gsd: '0.3',
       region: 'gisborne',
       geographicDescription: 'Wairoa',
-      geospatialCategory: 'dem',
+      geospatialCategory: SampleCollection['linz:geospatial_category'],
     } as const;
     await commandStacSetup.handler(baseArgs);
 
@@ -188,6 +193,28 @@ describe('stac-setup', () => {
     const slug = await fsa.read(fsa.toUrl('memory:///tmp/stac-setup/linz-slug'));
     assert.equal(String(slug), 'chatham-islands_sn8066_1982-1983_0.375m');
   });
+  it('should generate a new collection id for a point cloud at its pc path', async (t) => {
+    const exists = t.mock.method(fsa, 'exists', () => Promise.resolve(false));
+
+    await commandStacSetup.handler({
+      ...BaseArgs,
+      startYear: '2023',
+      endYear: '2024',
+      gsd: '',
+      dataType: '',
+      geospatialCategory: 'point-cloud',
+      targetBucketName: 'nz-elevation',
+    });
+
+    assert.equal(
+      String(exists.mock.calls[0]?.arguments[0]),
+      's3://nz-elevation/gisborne/wairoa_2023-2024/pc/2193/collection.json',
+    );
+    const slug = await fsa.read(fsa.toUrl('memory:///tmp/stac-setup/linz-slug'));
+    assert.equal(String(slug), 'wairoa_2023-2024');
+    const collectionId = await fsa.read(fsa.toUrl('memory:///tmp/stac-setup/collection-id'));
+    assert.match(String(collectionId), /^[0-9A-HJKMNP-TV-Z]{26}$/);
+  });
 
   it('should error if startDate and startYear are both supplied', async () => {
     const baseArgs = {
@@ -214,6 +241,7 @@ describe('stac-setup', () => {
       commandStacSetup.handler({
         ...BaseArgs,
         odrUrl: collectionLocation,
+        geospatialCategory: SampleCollection['linz:geospatial_category'],
         gsd: '1', // different to collection which is 0.3
       }),
       { message: 'GSD at ODR URL [0.3] does not match new TIFF GSD [1]' },
@@ -224,6 +252,7 @@ describe('stac-setup', () => {
     await commandStacSetup.handler({
       ...BaseArgs,
       odrUrl: collectionLocation,
+      geospatialCategory: SampleCollection['linz:geospatial_category'],
       gsd: '0.3',
       dataType: 'uint8',
     });
@@ -240,6 +269,7 @@ describe('stac-setup', () => {
     await commandStacSetup.handler({
       ...BaseArgs,
       odrUrl: collectionLocation,
+      geospatialCategory: HawkesBayResupplyCollection['linz:geospatial_category'],
       gsd: '0.3',
       dataType: 'uint16',
     });
@@ -267,6 +297,32 @@ describe('stac-setup', () => {
     assert.strictEqual(slug.toString(), HawkesBayResupplyCollection['linz:slug']);
   });
 
+  it('should keep the collection id of a point cloud ODR dataset without TIFF checks', async () => {
+    await fsa.write(collectionLocation, JSON.stringify(PointCloudCollection));
+
+    await commandStacSetup.handler({
+      ...BaseArgs,
+      odrUrl: collectionLocation,
+      geospatialCategory: PointCloudCollection['linz:geospatial_category'],
+      gsd: '',
+      dataType: '',
+    });
+
+    const collectionId = await fsa.read(fsa.toUrl('memory:///tmp/stac-setup/collection-id'));
+    assert.strictEqual(String(collectionId), PointCloudCollection.id);
+    const slug = await fsa.read(fsa.toUrl('memory:///tmp/stac-setup/linz-slug'));
+    assert.strictEqual(String(slug), PointCloudCollection['linz:slug']);
+  });
+
+  it('should reject an ODR collection with a different geospatial category', async () => {
+    await fsa.write(collectionLocation, JSON.stringify(PointCloudCollection));
+
+    await assert.rejects(
+      commandStacSetup.handler({ ...BaseArgs, odrUrl: collectionLocation, geospatialCategory: 'dem' }),
+      { message: 'Geospatial category at ODR URL [point-cloud] does not match new dataset category [dem]' },
+    );
+  });
+
   it('should reject 16-bit resupply of 8-bit RGBNIR ODR dataset', async () => {
     await fsa.write(collectionLocation, JSON.stringify(RgbnirCollection));
 
@@ -274,6 +330,7 @@ describe('stac-setup', () => {
       commandStacSetup.handler({
         ...BaseArgs,
         odrUrl: collectionLocation,
+        geospatialCategory: RgbnirCollection['linz:geospatial_category'],
         gsd: '0.3',
         dataType: 'uint16',
       }),
@@ -289,6 +346,7 @@ describe('stac-setup', () => {
       commandStacSetup.handler({
         ...BaseArgs,
         odrUrl: collectionLocation,
+        geospatialCategory: RgbnirCollection['linz:geospatial_category'],
         gsd: '0.3',
         dataType: 'uint8',
       }),
@@ -303,6 +361,7 @@ describe('stac-setup', () => {
     await commandStacSetup.handler({
       ...BaseArgs,
       odrUrl: collectionLocation,
+      geospatialCategory: RgbnirCollection['linz:geospatial_category'],
       gsd: '0.3',
       dataType: 'uint16',
     });
@@ -318,6 +377,7 @@ describe('stac-setup', () => {
       commandStacSetup.handler({
         ...BaseArgs,
         odrUrl: collectionLocation,
+        geospatialCategory: SampleCollection['linz:geospatial_category'],
         gsd: '0.3',
         dataType: 'uint8',
       }),
@@ -366,6 +426,16 @@ describe('slugFromMetadata', () => {
       region: 'auckland',
       date: '2023',
       gsd: '10',
+    };
+    assert.equal(slugFromMetadata(metadata), 'auckland_2023');
+  });
+  it('Should match - point cloud (no optional metadata)', () => {
+    const metadata: SlugMetadata = {
+      geospatialCategory: 'point-cloud',
+      geographicDescription: undefined,
+      region: 'auckland',
+      date: '2023',
+      gsd: '',
     };
     assert.equal(slugFromMetadata(metadata), 'auckland_2023');
   });

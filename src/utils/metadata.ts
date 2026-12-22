@@ -26,6 +26,7 @@ export const GeospatialDataCategories = {
   DsmHillshade: 'dsm-hillshade',
   DsmHillshadeIgor: 'dsm-hillshade-igor',
   Intensity: 'intensity',
+  PointCloud: 'point-cloud',
 } as const;
 
 export type GeospatialDataCategory = (typeof GeospatialDataCategories)[keyof typeof GeospatialDataCategories];
