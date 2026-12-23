@@ -7,6 +7,7 @@ import { basemapsCreateMapSheet } from './basemaps-mapsheet/create-mapsheet.ts';
 import { commandCopy } from './copy/copy.ts';
 import { commandCreateManifest } from './create-manifest/create-manifest.ts';
 import { commandDeleteEmptyFolders } from './delete-empty-folders/delete.empty.folders.ts';
+import { commandFloodMapSetup } from './flood-map-setup/flood.map.setup.ts';
 import { commandGeneratePath } from './generate-path/path.generate.ts';
 import { commandGroup } from './group/group.ts';
 import { commandIdentifyUpdatedItems } from './identify-updated-items/identify.updated.items.ts';
@@ -28,6 +29,7 @@ export const AllCommands = {
   copy: commandCopy,
   'create-manifest': commandCreateManifest,
   'delete-empty-folders': commandDeleteEmptyFolders,
+  'flood-map-setup': commandFloodMapSetup,
   'identify-updated-items': commandIdentifyUpdatedItems,
   group: commandGroup,
   flatten: commandCreateManifest,
