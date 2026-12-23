@@ -4,6 +4,7 @@ import { beforeEach, describe, it } from 'node:test';
 
 import { RgbaNztm2000Tiff } from '../../../__test__/tiff.util.ts';
 import { fakeLasHeader } from '../../../utils/__test__/las.data.ts';
+import type { GeospatialDataCategory } from '../../../utils/metadata.ts';
 import type { CommandArguments } from '../../../utils/type.util.ts';
 import { UrlFolder } from '../../common.ts';
 import { SampleCollection } from '../../generate-path/__test__/sample.ts';
@@ -228,7 +229,7 @@ describe('GeneratePathGeospatialDataCategories', () => {
   it('Should error - invalid geospatial category', () => {
     const metadata: PathMetadata = {
       targetBucketName: 'nz-imagery',
-      geospatialCategory: 'not-a-valid-category',
+      geospatialCategory: 'not-a-valid-category' as GeospatialDataCategory,
       region: 'wellington',
       slug: 'napier_2017-2018_0.05m',
       gsd: 0.5,
@@ -237,6 +238,55 @@ describe('GeneratePathGeospatialDataCategories', () => {
     assert.throws(() => {
       generatePath(metadata);
     }, Error("Path can't be generated from collection as no matching category for not-a-valid-category."));
+  });
+});
+
+describe('GeneratePathFloodMap', () => {
+  it('Should match - flood map from region and slug', () => {
+    const metadata: PathMetadata = {
+      targetBucketName: 'nz-flood-map',
+      geospatialCategory: 'flood-map',
+      region: 'taranaki',
+      slug: 'waitara-river',
+    };
+    assert.equal(generatePath(metadata), 's3://nz-flood-map/taranaki/waitara-river/');
+  });
+});
+
+describe('GeneratePathRequiredMetadata', () => {
+  const metadata = { region: 'auckland', slug: 'auckland_2023' };
+
+  it('Should match - imagery without a GSD in its path', () => {
+    assert.equal(
+      generatePath({
+        ...metadata,
+        targetBucketName: 'nz-imagery',
+        geospatialCategory: 'urban-aerial-photos',
+        epsg: 2193,
+      }),
+      's3://nz-imagery/auckland/auckland_2023/rgb/2193/',
+    );
+  });
+
+  it('Should error - coastal ancillary imagery without a GSD', () => {
+    assert.throws(
+      () =>
+        generatePath({
+          ...metadata,
+          targetBucketName: 'nz-coastal',
+          geospatialCategory: 'ancillary-aerial-photos',
+          epsg: 2193,
+        }),
+      { message: 'Missing GSD for geospatial category ancillary-aerial-photos.' },
+    );
+  });
+
+  it('Should error - imagery and point clouds without an EPSG', () => {
+    for (const geospatialCategory of ['urban-aerial-photos', 'point-cloud'] as const) {
+      assert.throws(() => generatePath({ ...metadata, targetBucketName: 'nz-imagery', geospatialCategory }), {
+        message: `Missing EPSG for geospatial category ${geospatialCategory}.`,
+      });
+    }
   });
 });
 
@@ -386,6 +436,30 @@ describe('command.generatePath', () => {
       commandGeneratePath.handler({ ...baseArgs, source: await UrlFolder.from('memory://bucket/source/pc/') }),
       { message: 'Missing point cloud CRS: memory://bucket/source/pc/BQ32.laz' },
     );
+  });
+
+  it('should generate a flood map output without reading a tiff', async (t) => {
+    t.mock.method(fsa, 'exists', () => Promise.resolve(false));
+    await fsa.write(
+      fsa.toUrl('memory://bucket/source/flood/collection.json'),
+      Buffer.from(
+        JSON.stringify({
+          'linz:geospatial_category': 'flood-map',
+          'linz:region': 'taranaki',
+          'linz:slug': 'waitara-river',
+          links: [{ href: './waitara-river_1pct-baseline.json', rel: 'item' }],
+        }),
+      ),
+    );
+
+    await commandGeneratePath.handler({
+      ...baseArgs,
+      targetBucketName: 's3://nz-flood-map/',
+      source: await UrlFolder.from('memory://bucket/source/flood/'),
+    });
+
+    const output = await fsa.read(fsa.toUrl('/tmp/generate-path/target'));
+    assert.deepEqual(output.toString('utf-8'), 's3://nz-flood-map/taranaki/waitara-river/');
   });
 
   it('should error when generated ODR destination already exists', async (t) => {

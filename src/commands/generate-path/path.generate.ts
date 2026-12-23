@@ -10,18 +10,19 @@ import { protocolAwareString } from '../../utils/filelist.ts';
 import type { LasHeader } from '../../utils/las.ts';
 import { isPointCloud, readLasHeader } from '../../utils/las.ts';
 import { MapSheetRegistry } from '../../utils/mapsheet.ts';
-import type { StacCollectionLinz } from '../../utils/metadata.ts';
-import { GeospatialDataCategories, isCoastalAncillary } from '../../utils/metadata.ts';
+import type { GeospatialDataCategory, StacCollectionLinz } from '../../utils/metadata.ts';
+import { GeospatialDataCategories, isCoastalAncillary, RgbCategories } from '../../utils/metadata.ts';
 import { config, createTiff, registerCli, UrlFolder, verbose } from '../common.ts';
 
 export interface PathMetadata {
   targetBucketName: string;
-  geospatialCategory: string;
+  geospatialCategory: GeospatialDataCategory;
   region: string;
   slug: string;
-  /** Ground sample distance in metres; not set for point clouds */
+  /** Ground sample distance in metres; not set for point clouds and flood maps */
   gsd?: number;
-  epsg: number;
+  /** Not set for flood maps */
+  epsg?: number;
 }
 
 export const commandGeneratePath = command({
@@ -82,6 +83,31 @@ export const commandGeneratePath = command({
   },
 });
 
+const RgbNirCategories: ReadonlySet<GeospatialDataCategory> = new Set([
+  GeospatialDataCategories.NearInfraredAerialPhotos,
+  GeospatialDataCategories.NearInfraredSatelliteImagery,
+  GeospatialDataCategories.AncillaryNearInfraredAerialPhotos,
+]);
+
+/** Categories whose product folder is `<category>_<gsd>m`. */
+const GsdFolderCategories: ReadonlySet<GeospatialDataCategory> = new Set([
+  GeospatialDataCategories.Dem,
+  GeospatialDataCategories.Dsm,
+  GeospatialDataCategories.DemHillshade,
+  GeospatialDataCategories.DemHillshadeIgor,
+  GeospatialDataCategories.DsmHillshade,
+  GeospatialDataCategories.DsmHillshadeIgor,
+  GeospatialDataCategories.Intensity,
+]);
+
+function productName(category: GeospatialDataCategory): string | undefined {
+  if (RgbCategories.has(category)) return 'rgb';
+  if (RgbNirCategories.has(category)) return 'rgbnir';
+  if (GsdFolderCategories.has(category)) return category;
+  if (category === GeospatialDataCategories.PointCloud) return 'pc';
+  return undefined;
+}
+
 /**
  * Generates target path based on dataset category.
  *
@@ -89,51 +115,29 @@ export const commandGeneratePath = command({
  * @returns
  */
 export function generatePath(metadata: PathMetadata): string {
-  const gsdSuffix = isCoastalAncillary(metadata.targetBucketName, metadata.geospatialCategory)
-    ? `_${requireGsd(metadata)}m`
-    : '';
-  if (
-    metadata.geospatialCategory === GeospatialDataCategories.AncillaryAerialPhotos ||
-    metadata.geospatialCategory === GeospatialDataCategories.UrbanAerialPhotos ||
-    metadata.geospatialCategory === GeospatialDataCategories.RuralAerialPhotos ||
-    metadata.geospatialCategory === GeospatialDataCategories.SatelliteImagery ||
-    metadata.geospatialCategory === GeospatialDataCategories.ScannedAerialPhotos
-  ) {
-    return `s3://${metadata.targetBucketName}/${metadata.region}/${metadata.slug}/rgb${gsdSuffix}/${metadata.epsg}/`;
-  }
-  if (
-    metadata.geospatialCategory === GeospatialDataCategories.NearInfraredAerialPhotos ||
-    metadata.geospatialCategory === GeospatialDataCategories.NearInfraredSatelliteImagery ||
-    metadata.geospatialCategory === GeospatialDataCategories.AncillaryNearInfraredAerialPhotos
-  ) {
-    return `s3://${metadata.targetBucketName}/${metadata.region}/${metadata.slug}/rgbnir${gsdSuffix}/${metadata.epsg}/`;
-  }
-  if (
-    metadata.geospatialCategory === GeospatialDataCategories.Dem ||
-    metadata.geospatialCategory === GeospatialDataCategories.Dsm ||
-    metadata.geospatialCategory === GeospatialDataCategories.DemHillshade ||
-    metadata.geospatialCategory === GeospatialDataCategories.DemHillshadeIgor ||
-    metadata.geospatialCategory === GeospatialDataCategories.DsmHillshade ||
-    metadata.geospatialCategory === GeospatialDataCategories.DsmHillshadeIgor ||
-    metadata.geospatialCategory === GeospatialDataCategories.Intensity
-  ) {
-    return `s3://${metadata.targetBucketName}/${metadata.region}/${metadata.slug}/${metadata.geospatialCategory}_${requireGsd(metadata)}m/${metadata.epsg}/`;
-  }
-  if (metadata.geospatialCategory === GeospatialDataCategories.PointCloud) {
-    return `s3://${metadata.targetBucketName}/${metadata.region}/${metadata.slug}/pc/${metadata.epsg}/`;
-  }
+  const { targetBucketName, geospatialCategory: category, region, slug } = metadata;
+  const base = `s3://${targetBucketName}/${region}/${slug}`;
+  if (category === GeospatialDataCategories.FloodMap) return `${base}/`;
 
-  throw new Error(
-    `Path can't be generated from collection as no matching category for ${metadata.geospatialCategory}.`,
-  );
+  const product = productName(category);
+  if (product == null) {
+    throw new Error(`Path can't be generated from collection as no matching category for ${category}.`);
+  }
+  const gsdSuffix =
+    GsdFolderCategories.has(category) || isCoastalAncillary(targetBucketName, category)
+      ? `_${requireValue(metadata, 'gsd')}m`
+      : '';
+
+  return `${base}/${product}${gsdSuffix}/${requireValue(metadata, 'epsg')}/`;
 }
 
-/** @throws if the category needs a GSD in its path but none was supplied */
-function requireGsd(metadata: PathMetadata): number {
-  if (metadata.gsd == null) {
-    throw new Error(`Missing GSD for geospatial category ${metadata.geospatialCategory}.`);
+/** @throws if the path needs a value that was not supplied */
+function requireValue(metadata: PathMetadata, key: 'gsd' | 'epsg'): number {
+  const value = metadata[key];
+  if (value == null) {
+    throw new Error(`Missing ${key.toUpperCase()} for geospatial category ${metadata.geospatialCategory}.`);
   }
-  return metadata.gsd;
+  return value;
 }
 
 export function formatBucketName(bucketName: string): string {
@@ -148,13 +152,16 @@ export function formatBucketName(bucketName: string): string {
 
 /**
  * GSD and EPSG of a collection from its first TIFF.
- * Point clouds have no GSD, so only their EPSG is returned, read from their first point cloud
+ * Point clouds have no GSD, so only their EPSG is returned, read from their first point cloud.
+ * Flood maps have neither in their path, so nothing is read
  */
 export async function loadGsdEpsg(
   source: URL,
   collection: StacCollection & StacCollectionLinz,
-): Promise<{ gsd?: number; epsg: number }> {
-  if (collection['linz:geospatial_category'] === GeospatialDataCategories.PointCloud) {
+): Promise<{ gsd?: number; epsg?: number }> {
+  const category = collection['linz:geospatial_category'];
+  if (category === GeospatialDataCategories.FloodMap) return {};
+  if (category === GeospatialDataCategories.PointCloud) {
     return { epsg: extractPointCloudEpsg(await loadFirstPointCloud(source, collection)) };
   }
   const tiff = await loadFirstTiff(source, collection);

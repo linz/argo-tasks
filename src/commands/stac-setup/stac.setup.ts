@@ -172,7 +172,7 @@ export const commandStacSetup = command({
       const slug = slugFromMetadata(slugMetadata);
 
       const pathMetadata: PathMetadata = {
-        geospatialCategory: args.geospatialCategory,
+        geospatialCategory: args.geospatialCategory as GeospatialDataCategory,
         region: args.region,
         gsd: args.gsd === '' ? undefined : Number(args.gsd),
         slug: slug,
