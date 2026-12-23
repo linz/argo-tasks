@@ -31,7 +31,7 @@ export function slugify(input: string): string {
  * [combining diacritical mark](https://www.unicode.org/charts/PDF/U0300.pdf) and the character which is being modified
  * by the diacritic. This way we can remove the macron from "ā", the accent from "é", and the like.
  */
-function removeDiacritics(input: string): string {
+export function removeDiacritics(input: string): string {
   const combiningDiacriticalMarks = /[\u0300-\u036F]/g;
   return input.normalize('NFD').replaceAll(combiningDiacriticalMarks, '');
 }
