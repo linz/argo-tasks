@@ -7,11 +7,12 @@ import { ulid } from 'ulid';
 import { CliInfo } from '../../cli.info.ts';
 import { logger } from '../../log.ts';
 import { extractBandInformation } from '../../utils/band.ts';
+import { assertNoPublishedCollection, loadPublishedCollection, writeSetupFiles } from '../../utils/collection.setup.ts';
 import { protocolAwareString } from '../../utils/filelist.ts';
 import type { GeospatialDataCategory, StacCollectionLinz } from '../../utils/metadata.ts';
 import { GeospatialDataCategories, isCoastalAncillary, RgbCategories } from '../../utils/metadata.ts';
 import { slugify } from '../../utils/slugify.ts';
-import { config, MeterAsString, registerCli, Url, UrlFolder, urlPathEndsWith, verbose } from '../common.ts';
+import { config, MeterAsString, registerCli, Url, UrlFolder, verbose } from '../common.ts';
 import type { PathMetadata } from '../generate-path/path.generate.ts';
 import { formatBucketName, generatePath, loadFirstTiff } from '../generate-path/path.generate.ts';
 
@@ -128,31 +129,16 @@ export const commandStacSetup = command({
 
     logger.info('StacSetup:Start');
     if (args.odrUrl) {
-      const collectionLocation = urlPathEndsWith(args.odrUrl, '/collection.json')
-        ? args.odrUrl
-        : new URL('collection.json', args.odrUrl);
-      const collection = await fsa.readJson<StacCollection & StacCollectionLinz>(collectionLocation);
-      if (collection == null) {
-        throw new Error(`Failed to get collection.json from ${protocolAwareString(collectionLocation)}.`);
-      }
-      const slug = collection['linz:slug'];
-      if (slug !== slugify(slug)) throw new Error(`Invalid slug: ${slug}.`);
-
-      const odrCategory = collection['linz:geospatial_category'];
-      if (odrCategory !== args.geospatialCategory) {
-        logger.error({ odrCategory, expected: args.geospatialCategory }, 'StacSetup:Error:GeospatialCategoryMismatch');
-        throw new Error(
-          `Geospatial category at ODR URL [${odrCategory}] does not match new dataset category [${args.geospatialCategory}]`,
-        );
-      }
+      const { collection, location } = await loadPublishedCollection(args.odrUrl, args.geospatialCategory);
 
       // Point clouds have no TIFF, GSD or band data type to compare
-      if (odrCategory !== GeospatialDataCategories.PointCloud) {
-        await validateRasterResupply(collectionLocation, collection, args);
+      if (collection['linz:geospatial_category'] !== GeospatialDataCategories.PointCloud) {
+        await validateRasterResupply(location, collection, args);
       }
 
+      const slug = collection['linz:slug'];
       const collectionId = collection['id'];
-      await writeSetupFiles(slug, collectionId, args.output);
+      await writeSetupFiles(args.output, { 'linz-slug': slug, 'collection-id': collectionId });
       logger.info({ duration: performance.now() - startTime, slug, collectionId }, 'StacSetup:Done');
     } else {
       if (args.startDate && args.startYear) throw new Error('--start-date and --start-year are mutually exclusive');
@@ -180,16 +166,10 @@ export const commandStacSetup = command({
         epsg: args.targetEpsg,
       };
 
-      const newOdrUrl = generatePath(pathMetadata);
-      const collectionLocation = new URL('collection.json', newOdrUrl);
+      await assertNoPublishedCollection(generatePath(pathMetadata));
 
-      if (await fsa.exists(collectionLocation)) {
-        throw new Error(
-          `An existing collection was found at ${protocolAwareString(collectionLocation)}. To overwrite or update the existing collection, supply its ODR URL using odr_url.`,
-        );
-      }
       const collectionId = ulid();
-      await writeSetupFiles(slug, collectionId, args.output);
+      await writeSetupFiles(args.output, { 'linz-slug': slug, 'collection-id': collectionId });
       logger.info({ duration: performance.now() - startTime, slug, collectionId }, 'StacSetup:Done');
     }
   },
@@ -307,18 +287,4 @@ export function formatDate(startDate?: string, endDate?: string): string {
 
   if (startPart === endPart) return startPart;
   return `${startPart}-${endPart}`;
-}
-
-/**
- * Write the STAC setup values to files for Argo to use
- *
- * @param slug the STAC linz:slug value to write
- * @param collectionId the STAC collection ID value to write
- * @param output the output path for the setup files
- */
-async function writeSetupFiles(slug: string, collectionId: string, output: URL): Promise<void> {
-  const slugPath = new URL('linz-slug', output);
-  const collectionIdPath = new URL('collection-id', output);
-  await fsa.write(slugPath, slug);
-  await fsa.write(collectionIdPath, collectionId);
 }

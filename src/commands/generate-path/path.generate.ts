@@ -6,6 +6,7 @@ import type { StacCollection, StacItem } from 'stac-ts';
 
 import { CliInfo } from '../../cli.info.ts';
 import { logger } from '../../log.ts';
+import { assertNoPublishedCollection } from '../../utils/collection.setup.ts';
 import { protocolAwareString } from '../../utils/filelist.ts';
 import type { LasHeader } from '../../utils/las.ts';
 import { isPointCloud, readLasHeader } from '../../utils/las.ts';
@@ -67,14 +68,7 @@ export const commandGeneratePath = command({
     };
 
     const target = generatePath(metadata);
-
-    const collectionLocation = new URL('collection.json', target);
-
-    if (await fsa.exists(collectionLocation)) {
-      throw new Error(
-        `An existing collection was found at ${protocolAwareString(collectionLocation)}. To overwrite or update the existing collection, supply its ODR URL using odr_url.`,
-      );
-    }
+    await assertNoPublishedCollection(target);
 
     logger.info({ duration: performance.now() - startTime, target }, 'GeneratePath:Done');
 
