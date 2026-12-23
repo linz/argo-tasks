@@ -14,10 +14,10 @@ import { formatBucketName, generatePath } from '../generate-path/path.generate.t
 import type { FloodModelOutput } from './flood.map.metadata.ts';
 import {
   descriptionFromProjectName,
-  getOtherLicence,
+  getNotOpenLicence,
   getRegion,
   getUnapproved,
-  RequiredLicence,
+  OpenLicences,
 } from './flood.map.metadata.ts';
 
 const HarmonisationLog = 'processing:harmonisation_log';
@@ -178,7 +178,7 @@ export function setupFromOutputs(
 /**
  * Load the outputs of a modelling project to publish.
  *
- * @throws if there are none, or any is not approved for publication or not licensed CC-BY-4.0
+ * @throws if there are none, or any is not approved for publication or has no open licence
  */
 export async function loadPublishableOutputs(source: URL, project: string): Promise<FloodModelOutput[]> {
   const outputs = await loadProjectOutputs(source, project);
@@ -186,15 +186,15 @@ export async function loadPublishableOutputs(source: URL, project: string): Prom
     throw new Error(`No outputs for modelling project "${project}" in ${protocolAwareString(source)}`);
   }
   const unapproved = getUnapproved(outputs).map((o) => describeOutput(o, o.publicationState, 'publication_state'));
-  const otherLicence = getOtherLicence(outputs).map((o) => describeOutput(o, o.licence, 'licence_type'));
+  const notOpen = getNotOpenLicence(outputs).map((o) => describeOutput(o, o.licence, 'licence_type'));
 
   const errors: string[] = [];
   if (unapproved.length > 0) {
     errors.push(`Outputs of modelling project "${project}" not approved for publication: ${unapproved.join(', ')}`);
   }
-  if (otherLicence.length > 0) {
+  if (notOpen.length > 0) {
     errors.push(
-      `Outputs of modelling project "${project}" not licensed ${RequiredLicence}: ${otherLicence.join(', ')}`,
+      `Outputs of modelling project "${project}" without an open licence (${OpenLicences.join(', ')}): ${notOpen.join(', ')}`,
     );
   }
   if (errors.length > 0) throw new Error(errors.join('. '));

@@ -113,7 +113,18 @@ describe('flood-map-setup', () => {
       });
     });
 
-    it('should fail if any output is not licensed CC-BY-4.0', async () => {
+    it('should load outputs with any open licence', async () => {
+      for (const licence of ['CC0-1.0', 'CC-BY-4.0', 'OGL-UK-3.0']) {
+        await fsa.write(
+          new URL(`nelson_city_council/${licence}.json`, source),
+          mcertOutput('Sample River', 'Nelson City Council', 'approved_for_publication', licence),
+        );
+      }
+      const outputs = await loadPublishableOutputs(source, 'Sample River');
+      assert.equal(outputs.length, 3);
+    });
+
+    it('should fail if any output has no open licence', async () => {
       await writeExport();
       await fsa.write(
         new URL('hutt_city_council/e.json', source),
@@ -125,7 +136,7 @@ describe('flood-map-setup', () => {
       );
       await assert.rejects(loadPublishableOutputs(source, 'Example River Flood Model'), {
         message:
-          'Outputs of modelling project "Example River Flood Model" not licensed CC-BY-4.0: ' +
+          'Outputs of modelling project "Example River Flood Model" without an open licence (CC0-1.0, CC-BY-4.0, OGL-UK-3.0): ' +
           'hutt_city_council/e (UNKNOWN), hutt_city_council/f (no licence_type)',
       });
     });
@@ -139,7 +150,7 @@ describe('flood-map-setup', () => {
         message:
           'Outputs of modelling project "Sample River" not approved for publication: ' +
           'nelson_city_council/c (awaiting_internal_review). ' +
-          'Outputs of modelling project "Sample River" not licensed CC-BY-4.0: ' +
+          'Outputs of modelling project "Sample River" without an open licence (CC0-1.0, CC-BY-4.0, OGL-UK-3.0): ' +
           'nelson_city_council/c (CUSTOM)',
       });
     });
@@ -285,7 +296,7 @@ describe('flood-map-setup', () => {
       assert.equal((await fsa.read(new URL('collection-id', output))).toString(), published.id);
     });
 
-    it('should fail for outputs not licensed CC-BY-4.0', async () => {
+    it('should fail for outputs without an open licence', async () => {
       await fsa.write(
         new URL('wellington_water/a.json', source),
         mcertOutput(
@@ -295,7 +306,7 @@ describe('flood-map-setup', () => {
           'CLIENT_CONFIDENTIAL',
         ),
       );
-      await assert.rejects(commandFloodMapSetup.handler(baseArgs), /not licensed CC-BY-4\.0/);
+      await assert.rejects(commandFloodMapSetup.handler(baseArgs), /without an open licence/);
       assert.equal(await fsa.exists(new URL('linz-slug', output)), false);
     });
 

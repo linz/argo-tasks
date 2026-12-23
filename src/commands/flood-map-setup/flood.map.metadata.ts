@@ -59,11 +59,11 @@ export function getUnapproved(outputs: FloodModelOutput[]): FloodModelOutput[] {
   return outputs.filter((output) => output.publicationState !== ApprovedForPublication);
 }
 
-export const RequiredLicence = 'CC-BY-4.0';
+export const OpenLicences: readonly string[] = ['CC0-1.0', 'CC-BY-4.0', 'OGL-UK-3.0'];
 
-/** Outputs whose `licence_type` is not `CC-BY-4.0` */
-export function getOtherLicence(outputs: FloodModelOutput[]): FloodModelOutput[] {
-  return outputs.filter((output) => output.licence !== RequiredLicence);
+/** Outputs whose `licence_type` is not one of `OpenLicences` */
+export function getNotOpenLicence(outputs: FloodModelOutput[]): FloodModelOutput[] {
+  return outputs.filter((output) => output.licence == null || !OpenLicences.includes(output.licence));
 }
 
 /**

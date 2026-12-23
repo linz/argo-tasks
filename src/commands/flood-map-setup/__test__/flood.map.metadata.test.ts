@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import { slugify } from '../../../utils/slugify.ts';
 import {
   descriptionFromProjectName,
-  getOtherLicence,
+  getNotOpenLicence,
   getRegion,
   getUnapproved,
   organisationKey,
@@ -40,8 +40,8 @@ describe('getUnapproved', () => {
   });
 });
 
-describe('getOtherLicence', () => {
-  it('should keep outputs not licensed CC-BY-4.0', () => {
+describe('getNotOpenLicence', () => {
+  it('should keep outputs without an open licence', () => {
     const outputs = [
       { id: 'a', folder: 'f', licence: 'CC-BY-4.0' },
       { id: 'b', folder: 'f', licence: 'CC0-1.0' },
@@ -52,8 +52,8 @@ describe('getOtherLicence', () => {
       { id: 'g', folder: 'f' },
     ];
     assert.deepEqual(
-      getOtherLicence(outputs).map((output) => output.id),
-      ['b', 'c', 'd', 'e', 'f', 'g'],
+      getNotOpenLicence(outputs).map((output) => output.id),
+      ['d', 'e', 'f', 'g'],
     );
   });
 });
